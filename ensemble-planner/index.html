@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="description" content="Plan and print performance scripts for chamber music concerts with slides, narration and music cues.">
+  <title>Ensemble Planner</title>
+  <meta name="theme-color" content="#f6f3ed" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#15130f" media="(prefers-color-scheme: dark)">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Ensemble">
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icon-192.png">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="stylesheet" href="styles.css">
+  <script src="vendor/jszip.min.js" defer></script>
+  <script>
+    (function () {
+      var t = localStorage.getItem('ep-theme');
+      if (t) document.documentElement.dataset.theme = t;
+    })();
+  </script>
+</head>
+<body>
+  <a class="skip-link" href="#editor">Skip to editor</a>
+
+  <div id="app" class="app" hidden>
+    <header class="topbar">
+      <button id="btn-back" class="icon-btn mobile-only" type="button" aria-label="Back to cue list">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>
+      </button>
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24"><path d="M9 18V6l10-2v12"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="16.5" cy="16" r="2.5"/></svg>
+        </span>
+        <div class="brand-text">
+          <span id="doc-title" class="doc-title">Untitled performance</span>
+          <span id="save-state" class="save-state" aria-live="polite"></span>
+        </div>
+      </div>
+      <div class="toolbar">
+        <button id="btn-undo" class="icon-btn" type="button" aria-label="Undo" title="Undo (Ctrl/Cmd+Z)" disabled>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14L4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 010 11H11"/></svg>
+        </button>
+        <button id="btn-redo" class="icon-btn" type="button" aria-label="Redo" title="Redo (Ctrl/Cmd+Shift+Z)" disabled>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 14l5-5-5-5"/><path d="M20 9H9.5a5.5 5.5 0 000 11H13"/></svg>
+        </button>
+        <button id="btn-save" class="btn btn-primary" type="button" title="Save as .ensemble file (Ctrl/Cmd+S)">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11"/><path d="M7 10l5 5 5-5"/><path d="M5 20h14"/></svg>
+          <span class="btn-label">Save file</span>
+        </button>
+        <details class="menu" id="menu-print">
+          <summary class="btn" title="Print or save as PDF">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 9V4h10v5"/><rect x="4" y="9" width="16" height="8" rx="1.5"/><path d="M7 14h10v6H7z"/></svg>
+            <span class="btn-label">Print / PDF</span>
+          </summary>
+          <div class="menu-list" role="menu">
+            <button type="button" role="menuitem" data-print="full"><strong>Full script</strong><small>Every cue with slides, narration, music and notes</small></button>
+            <button type="button" role="menuitem" data-print="narrator"><strong>Narrator script</strong><small>Narration in large type with cue markers</small></button>
+            <button type="button" role="menuitem" data-print="tech"><strong>Technician cue sheet</strong><small>Slides, audio files and triggers</small></button>
+            <button type="button" role="menuitem" data-print="musician"><strong>Musician run sheet</strong><small>Pieces, instructions and score pages</small></button>
+          </div>
+        </details>
+        <details class="menu" id="menu-more">
+          <summary class="icon-btn" aria-label="More actions" title="More actions">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.3"/><circle cx="12" cy="12" r="1.3"/><circle cx="19" cy="12" r="1.3"/></svg>
+          </summary>
+          <div class="menu-list menu-list-right" role="menu">
+            <button type="button" role="menuitem" data-cmd="new"><strong>New performance</strong></button>
+            <button type="button" role="menuitem" data-cmd="open"><strong>Open file…</strong><small>.ensemble or .json</small></button>
+            <hr>
+            <button type="button" role="menuitem" data-cmd="save"><strong>Save as .ensemble</strong><small>Script and all media in one file</small></button>
+            <button type="button" role="menuitem" data-cmd="export-json"><strong>Export script as JSON</strong><small>Text and structure only, no media</small></button>
+            <hr>
+            <button type="button" role="menuitem" data-cmd="theme"><strong id="theme-label">Stage mode (dark)</strong></button>
+          </div>
+        </details>
+      </div>
+    </header>
+
+    <div class="layout">
+      <aside class="sidebar" aria-label="Cues">
+        <button type="button" class="nav-meta" id="nav-meta">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h14v16H5z"/><path d="M8 8h8M8 12h8M8 16h5"/></svg>
+          <span>
+            <strong>Production details</strong>
+            <small id="meta-summary">Title, date, venue, performers</small>
+          </span>
+        </button>
+        <div class="list-head">
+          <h2>Cues <span id="cue-count" class="count"></span></h2>
+          <button id="btn-renumber" type="button" class="link-btn" title="Number cues 1, 2, 3 in their current order">Renumber</button>
+        </div>
+        <ol id="cue-list" class="cue-list"></ol>
+        <div class="sidebar-foot">
+          <button id="btn-add-cue" type="button" class="btn btn-primary btn-block">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+            Add cue
+          </button>
+        </div>
+      </aside>
+
+      <main id="editor" class="editor" tabindex="-1"></main>
+    </div>
+  </div>
+
+  <section id="start" class="start" hidden>
+    <div class="start-card">
+      <div class="start-mark" aria-hidden="true">
+        <svg viewBox="0 0 24 24"><path d="M9 18V6l10-2v12"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="16.5" cy="16" r="2.5"/></svg>
+      </div>
+      <h1>Ensemble Planner</h1>
+      <p class="lede">Write the performance script for a chamber music evening: slides, narration and music cues in one place, printable for every role on stage.</p>
+
+      <div id="start-continue" class="start-continue" hidden>
+        <button type="button" class="start-option primary" data-start="continue">
+          <span class="opt-title">Continue editing</span>
+          <span class="opt-sub" id="continue-info"></span>
+        </button>
+      </div>
+
+      <div class="start-grid">
+        <button type="button" class="start-option" data-start="new">
+          <span class="opt-title">Start from scratch</span>
+          <span class="opt-sub">An empty script with a first cue</span>
+        </button>
+        <button type="button" class="start-option" data-start="open">
+          <span class="opt-title">Open a file</span>
+          <span class="opt-sub">.ensemble (with media) or .json</span>
+        </button>
+      </div>
+      <p class="drop-hint">or drop a file anywhere on this page</p>
+      <p class="privacy">Everything stays on this device. Nothing is uploaded.</p>
+    </div>
+  </section>
+
+  <div id="drop-overlay" class="drop-overlay" hidden>
+    <div>Drop an .ensemble or .json file to open it</div>
+  </div>
+
+  <div id="print-root" class="print-root" aria-hidden="true"></div>
+
+  <dialog id="dialog" class="dialog">
+    <form method="dialog">
+      <h2 id="dialog-title"></h2>
+      <p id="dialog-message"></p>
+      <div class="dialog-actions">
+        <button value="cancel" class="btn" id="dialog-cancel">Cancel</button>
+        <button value="ok" class="btn btn-primary" id="dialog-ok">OK</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div id="busy" class="busy" hidden><div class="spinner" aria-hidden="true"></div><span id="busy-text">Working…</span></div>
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>
