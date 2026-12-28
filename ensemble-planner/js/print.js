@@ -113,7 +113,8 @@ function narratorScript(p) {
   const blocks = p.cues
     .map((c) => {
       const context = []
-      if (hasSlide(c)) context.push(`Slide${has(c.slide.caption) ? `: ${esc(excerpt(c.slide.caption, 8))}` : ''}`)
+      // A titled cue already says what is on screen; only add slide context when there is no title.
+      if (hasSlide(c) && !has(c.title)) context.push(`Slide${has(c.slide.caption) ? `: ${esc(excerpt(c.slide.caption, 8))}` : ''}`)
       if (has(c.music.piece)) context.push(`Music: ${esc(c.music.piece.trim())}`)
       else if (hasMusic(c)) context.push('Music')
       const title = has(c.title) ? ` · ${esc(c.title.trim())}` : ''
@@ -207,9 +208,25 @@ export function renderPrint(kind) {
   return root
 }
 
+const CJK = /[\u2e80-\u9fff\uac00-\ud7af\uf900-\ufaff\uff00-\uffef]/
+
+/** Wait for images and for any CJK font faces the printed text needs, so nothing prints as blanks. */
+export async function prepareForPrint(root) {
+  const text = root.textContent
+  const loads = [...root.querySelectorAll('img')].map((el) => el.decode().catch(() => {}))
+  const sample = text.match(new RegExp(CJK.source, 'g'))?.slice(0, 200).join('')
+  if (sample) {
+    for (const family of ['EP CJK Sans', 'EP CJK Serif']) {
+      loads.push(document.fonts.load(`16px "${family}"`, sample).catch(() => {}))
+    }
+  }
+  await Promise.all(loads)
+  await document.fonts.ready
+}
+
 export async function printLayout(kind) {
   const root = renderPrint(kind)
-  await Promise.all([...root.querySelectorAll('img')].map((el) => el.decode().catch(() => {})))
+  await prepareForPrint(root)
 
   const p = store.getProject()
   const previousTitle = document.title
