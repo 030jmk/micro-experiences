@@ -1,0 +1,387 @@
+{
+  "title": "Do we need the Monday meeting?",
+  "note": "Sample conversation with invented people",
+  "me": "tom",
+  "start": "2026-12-08T10:02:00",
+  "participants": [
+    {
+      "id": "mira",
+      "name": "Mira (moderator)",
+      "color": "#0f6b78"
+    },
+    {
+      "id": "tom",
+      "name": "Tom",
+      "color": "#8a4b08"
+    },
+    {
+      "id": "aylin",
+      "name": "Aylin",
+      "color": "#5b4bb0"
+    },
+    {
+      "id": "ben",
+      "name": "Ben",
+      "color": "#2f6b34"
+    }
+  ],
+  "members": [
+    "mira",
+    "tom",
+    "aylin"
+  ],
+  "events": [
+    {
+      "type": "system",
+      "text": "Mira created the group",
+      "wait": 0
+    },
+    {
+      "type": "message",
+      "id": "m1",
+      "from": "mira",
+      "text": "Hi both. One question today: do we really need the weekly one-hour status meeting?",
+      "wait": 3,
+      "typing": 2.5
+    },
+    {
+      "type": "message",
+      "id": "m2",
+      "from": "mira",
+      "text": "We'll take it apart with first principles. I ask, you answer, and nobody defends anything yet.",
+      "wait": 5,
+      "typing": 3
+    },
+    {
+      "type": "message",
+      "id": "m3",
+      "from": "tom",
+      "text": "Short chat then. Yes, we need it. We've always had it.",
+      "wait": 6,
+      "typing": 3
+    },
+    {
+      "type": "reaction",
+      "from": "aylin",
+      "to": "m3",
+      "emoji": "😅",
+      "wait": 1.5
+    },
+    {
+      "type": "message",
+      "id": "m4",
+      "from": "mira",
+      "text": "\"We've always had it\" is history, not a reason. What is the meeting for?",
+      "wait": 4.5,
+      "typing": 3,
+      "replyTo": "m3"
+    },
+    {
+      "type": "typing",
+      "from": "tom",
+      "seconds": 2,
+      "wait": 2
+    },
+    {
+      "type": "message",
+      "id": "m5",
+      "from": "tom",
+      "text": "So everyone knows what's going on.",
+      "wait": 6,
+      "typing": 2.5
+    },
+    {
+      "type": "message",
+      "id": "m6",
+      "from": "aylin",
+      "text": "I'd go narrower. I need to know what's blocked and who acts next. The rest I've forgotten by lunch.",
+      "wait": 5.5,
+      "typing": 4
+    },
+    {
+      "type": "message",
+      "id": "m7",
+      "from": "mira",
+      "text": "Tom, does that work as the goal?",
+      "wait": 5,
+      "typing": 1.8
+    },
+    {
+      "type": "message",
+      "id": "m8",
+      "from": "tom",
+      "text": "Yes. That's fair.",
+      "wait": 3.5,
+      "typing": 1.5
+    },
+    {
+      "type": "message",
+      "id": "m9",
+      "from": "mira",
+      "text": "Good. Goal, not solution. Now list what you're assuming, including the parts that feel too obvious to write down.",
+      "wait": 5,
+      "typing": 3.5
+    },
+    {
+      "type": "message",
+      "id": "m10",
+      "from": "aylin",
+      "text": "It has to be every week.",
+      "wait": 5,
+      "typing": 2
+    },
+    {
+      "type": "message",
+      "id": "m11",
+      "from": "tom",
+      "text": "Everyone has to be there.",
+      "wait": 2.5,
+      "typing": 3
+    },
+    {
+      "type": "message",
+      "id": "m12",
+      "from": "aylin",
+      "text": "It takes an hour.",
+      "wait": 2,
+      "typing": 1.8
+    },
+    {
+      "type": "message",
+      "id": "m13",
+      "from": "tom",
+      "text": "And updates have to be spoken.",
+      "wait": 3,
+      "typing": 2.5
+    },
+    {
+      "type": "message",
+      "id": "m14",
+      "from": "mira",
+      "text": "Ben runs delivery and sits in this meeting too. Adding him.",
+      "wait": 4.5,
+      "typing": 2.5
+    },
+    {
+      "type": "join",
+      "who": "ben",
+      "by": "mira",
+      "wait": 2.5
+    },
+    {
+      "type": "message",
+      "id": "m15",
+      "from": "ben",
+      "text": "Hi all. What did I walk into?",
+      "wait": 4,
+      "typing": 2
+    },
+    {
+      "type": "message",
+      "id": "m16",
+      "from": "mira",
+      "text": "We're sorting the Monday meeting into facts and habits. The test: what would actually stop us from doing the opposite?",
+      "wait": 5,
+      "typing": 3.5
+    },
+    {
+      "type": "message",
+      "id": "m17",
+      "from": "tom",
+      "text": "Then \"everyone has to be there\" is a fact.",
+      "wait": 6,
+      "typing": 2.5
+    },
+    {
+      "type": "message",
+      "id": "m18",
+      "from": "ben",
+      "text": "Is it? I missed two of them in November. What broke?",
+      "wait": 5,
+      "typing": 2.8,
+      "replyTo": "m17"
+    },
+    {
+      "type": "typing",
+      "from": "tom",
+      "seconds": 2.5,
+      "wait": 1.5
+    },
+    {
+      "type": "message",
+      "id": "m19",
+      "from": "tom",
+      "text": "Nothing.",
+      "wait": 6.5,
+      "typing": 1.2
+    },
+    {
+      "type": "reaction",
+      "from": "ben",
+      "to": "m19",
+      "emoji": "😄",
+      "wait": 1.2
+    },
+    {
+      "type": "message",
+      "id": "m20",
+      "from": "mira",
+      "text": "Then it's a convention. And the other three?",
+      "wait": 4,
+      "typing": 2
+    },
+    {
+      "type": "message",
+      "id": "m21",
+      "from": "aylin",
+      "text": "Weekly is a habit. An hour is the calendar default. Spoken is a habit too, I read faster than we talk.",
+      "wait": 6.5,
+      "typing": 4.5
+    },
+    {
+      "type": "reaction",
+      "from": "ben",
+      "to": "m21",
+      "emoji": "👍",
+      "wait": 2
+    },
+    {
+      "type": "message",
+      "id": "m22",
+      "from": "mira",
+      "text": "So what's left that is actually true?",
+      "wait": 4,
+      "typing": 1.8
+    },
+    {
+      "type": "message",
+      "id": "m23",
+      "from": "ben",
+      "text": "People need current information. Blockers need someone to decide. And our hours are limited.",
+      "wait": 6,
+      "typing": 4
+    },
+    {
+      "type": "message",
+      "id": "m24",
+      "from": "mira",
+      "text": "Build from those three only. Forget the old meeting for a moment.",
+      "wait": 5.5,
+      "typing": 2.5
+    },
+    {
+      "type": "message",
+      "id": "m25",
+      "from": "aylin",
+      "text": "Everyone posts three lines in writing.",
+      "wait": 40,
+      "typing": 2.5
+    },
+    {
+      "type": "message",
+      "id": "m26",
+      "from": "aylin",
+      "text": "If something is blocked, only the people involved get on a call. 15 minutes.",
+      "wait": 4.5,
+      "typing": 3
+    },
+    {
+      "type": "message",
+      "id": "m27",
+      "from": "ben",
+      "text": "Works for me. I have a customer call now, but count me in for a test.",
+      "wait": 5.5,
+      "typing": 3
+    },
+    {
+      "type": "leave",
+      "who": "ben",
+      "wait": 3
+    },
+    {
+      "type": "message",
+      "id": "m28",
+      "from": "tom",
+      "text": "One objection. Monday is also where new people speak up. Nobody puts that in three lines.",
+      "wait": 7,
+      "typing": 4
+    },
+    {
+      "type": "message",
+      "id": "m29",
+      "from": "mira",
+      "text": "That's the most useful point so far. The meeting was quietly doing a second job.",
+      "wait": 6,
+      "typing": 3,
+      "replyTo": "m28"
+    },
+    {
+      "type": "message",
+      "id": "m30",
+      "from": "aylin",
+      "text": "Then we give that job its own slot. One open hour a month, no status updates.",
+      "wait": 6,
+      "typing": 3.5
+    },
+    {
+      "type": "message",
+      "id": "m31",
+      "from": "tom",
+      "text": "I can live with that.",
+      "wait": 4.5,
+      "typing": 1.5
+    },
+    {
+      "type": "message",
+      "id": "m32",
+      "from": "mira",
+      "text": "Now test it cheaply. Three weeks. Count unresolved blockers and hours spent, then compare with the three weeks before.",
+      "wait": 6,
+      "typing": 4
+    },
+    {
+      "type": "message",
+      "id": "m33",
+      "from": "tom",
+      "text": "And if blockers go up, the meeting comes back.",
+      "wait": 6.5,
+      "typing": 2.5
+    },
+    {
+      "type": "message",
+      "id": "m34",
+      "from": "mira",
+      "text": "Agreed. But then you'll know why it exists.",
+      "wait": 5,
+      "typing": 2.5
+    },
+    {
+      "type": "rename",
+      "by": "mira",
+      "title": "Three-week test",
+      "wait": 3
+    },
+    {
+      "type": "message",
+      "id": "m35",
+      "from": "tom",
+      "text": "Cancelling Monday's invite now.",
+      "wait": 4.5,
+      "typing": 2
+    },
+    {
+      "type": "reaction",
+      "from": "aylin",
+      "to": "m35",
+      "emoji": "🎉",
+      "wait": 1.5
+    },
+    {
+      "type": "reaction",
+      "from": "mira",
+      "to": "m35",
+      "emoji": "👏",
+      "wait": 1
+    }
+  ]
+}

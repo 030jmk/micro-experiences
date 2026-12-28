@@ -1,0 +1,390 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Group chat replay</title>
+<meta name="description" content="Watch a group conversation unfold again, message by message, in a familiar chat-style player.">
+<meta name="claude:search" content="A messenger-style player that replays a group conversation from a JSON file or an exported chat text file. Messages arrive with their wait times, typing dots, reactions, replies, and people joining or leaving. The viewer can play, pause, scrub, change speed, limit long gaps and choose whose side to see and pick a theme. Triple-tapping the chat opens the settings; playback buttons are hidden until switched on. At the end it fades to a chosen color and starts again. Looks like a phone chat app, with tomato bubbles by default a blue Material-style theme or a violet Fluent-style theme; also a chat simulator or fake chat animation.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700&family=Roboto:wght@400;500;700&display=swap">
+<style>
+:root{color-scheme:light dark;--field:light-dark(#f6b8a6,#3a1a14);--bg:light-dark(#fff,#171213);--in:light-dark(#f0ecea,#2c2526);--ink:light-dark(#211a19,#f6efed);--dim:light-dark(#6d605d,#b5a5a1);--line:light-dark(#e6dedb,#3a3132);--me:#c93a22;--onme:#fff;--hot:light-dark(#b8321c,#ff8a72)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--field);color:var(--ink);font:1rem/1.4 Figtree,system-ui,sans-serif;overflow:hidden}
+button,select,textarea{font:inherit;color:inherit}
+button,select{min-height:2.75rem;border:0;border-radius:0.75rem;background:var(--in);cursor:pointer}
+:focus-visible{outline:3px solid var(--hot);outline-offset:2px}
+svg{display:block;fill:currentColor}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style><script>{let h=location.hash;try{h=h.length>1?h:localStorage.getItem('chat-ui')||''}catch{}const k=h.match(/look-(material|fluent)/);if(k)document.documentElement.dataset.look=k[1]}</script></head><body class="hide">
+<style>
+#app{height:100%;max-width:48rem;margin:auto;background:var(--bg);display:flex;flex-direction:column}
+header{display:flex;gap:0.75rem;align-items:center;padding:0.75rem 1rem;border-bottom:1px solid var(--line)}
+header>div:last-child{flex:1}
+h1{font-size:1.125rem;line-height:1.2;margin:0;overflow-wrap:anywhere}
+#sub{font-size:0.875rem;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#sub.on{color:var(--hot)}
+#faces{display:flex;padding-left:0.625rem}#faces .av{margin-left:-0.625rem;border:2px solid var(--bg)}
+.av{width:2.125rem;height:2.125rem;border-radius:50%;display:grid;place-items:center;color:#fff;font-size:0.8125rem;font-weight:700;flex:none}
+</style>
+<main id="app">
+<header><div id="faces"></div><div><h1 id="title">Group chat</h1><div id="sub">Loading conversation</div></div></header>
+<style>
+#view{flex:1;overflow-y:auto;overflow-x:hidden;padding:0.75rem 0.875rem;display:flex;flex-direction:column;overscroll-behavior:contain}
+#log{margin-top:auto}
+.sys{text-align:center;font-size:0.8125rem;color:var(--dim);margin:0.75rem 1.5rem;overflow-wrap:anywhere}
+.row{display:flex;gap:0.5rem;margin-top:3px;align-items:flex-start}
+.row.first{margin-top:0.75rem}.row>.av{margin-top:2px}.gap{width:2.125rem;flex:none}
+.col{max-width:min(80%,32rem);display:flex;flex-direction:column;align-items:flex-start}
+.me .col{margin-left:auto;align-items:flex-end}
+.b{background:var(--in);border-radius:1.25rem;padding:0.5rem 0.8125rem;overflow-wrap:anywhere;white-space:pre-wrap}
+.first .b{border-top-left-radius:0.3125rem}.me .b{background:var(--me);color:var(--onme)}.me.first .b{border-radius:1.25rem 0.3125rem 1.25rem 1.25rem}
+.me .who{display:none}
+.who{display:block;font-size:0.8125rem;font-weight:700}
+.tm{float:right;font-size:0.8125rem;opacity:.8;margin:0.25rem 0 -3px 0.75rem}
+.q{display:block;font-size:0.875rem;border-radius:0.625rem;padding:0.375rem 0.5625rem;margin:2px 0 0.375rem;background:color-mix(in srgb,currentColor 11%,transparent)}
+.q b{display:block;font-size:0.8125rem}
+.rx{display:flex;gap:0.25rem;margin-top:-0.375rem;padding:0 0.625rem;z-index:1}
+.rx span{background:var(--bg);border:1px solid var(--line);border-radius:6.1875rem;padding:1px 0.4375rem;font-size:0.875rem}
+.new .b{animation:pop .32s cubic-bezier(.2,1.3,.5,1);transform-origin:0 100%}.new.me .b{transform-origin:100% 100%}
+.sys.new,.rx .new{animation:in .35s ease-out}
+@keyframes pop{from{transform:translateY(0.875rem) scale(.75);opacity:0}}
+@keyframes in{from{transform:scale(.7);opacity:0}}
+.dots{display:flex;gap:0.3125rem;padding:0.875rem;border-radius:1.25rem;border-top-left-radius:0.3125rem;background:var(--in);animation:in .2s ease-out}
+.dots i{width:0.5rem;height:0.5rem;border-radius:50%;background:var(--dim);animation:dot 1.2s infinite}
+.dots i:nth-child(2){animation-delay:.16s}.dots i:nth-child(3){animation-delay:.32s}
+@keyframes dot{0%,60%,100%{transform:none;opacity:.5}30%{transform:translateY(-0.3125rem);opacity:1}}
+#comp{margin:0.25rem 0.875rem 0.75rem;border:1px solid var(--line);border-radius:1.375rem;padding:0.25rem 0.25rem 0.25rem 1rem;display:flex;align-items:center;gap:0.5rem}
+#draft{flex:1;max-height:4.25rem;overflow:hidden;display:flex;flex-direction:column;justify-content:flex-end;color:var(--dim);overflow-wrap:anywhere}
+#draft.on{color:var(--ink)}
+#send{width:2.125rem;height:2.125rem;border-radius:50%;background:var(--in);display:grid;place-items:center;flex:none}
+#draft.on+#send{background:var(--me);color:var(--onme)}
+</style>
+<div id="view" tabindex="0" aria-label="Messages"><div id="log" role="log"></div><div id="typ"></div></div>
+<div id="comp"><div id="draft">Message</div><div id="send"><svg width="18" height="18" viewBox="0 0 24 24"><path d="M12 3l8 9h-5v9H9v-9H4z"/></svg></div></div>
+<style>
+#ctl{border-top:1px solid var(--line);padding:0.375rem 0.875rem max(0.75rem,env(safe-area-inset-bottom,0px))}
+#ctl div{display:flex;gap:0.5rem;align-items:center}
+#seek{flex:1;height:2.25rem;accent-color:var(--me);margin:0}
+#clock{font-size:0.875rem;color:var(--dim);font-variant-numeric:tabular-nums}
+#ctl button{min-width:2.75rem;display:grid;place-items:center;padding:0 0.75rem}
+#ctl #play{background:var(--me);color:var(--onme);flex:1}
+#speed{padding:0 0.5rem}
+.hide #ctl{display:none}
+dialog{border:0;border-radius:1.5rem;background:var(--bg);color:var(--ink);width:min(32.5rem,calc(100% - 1.5rem));max-height:calc(100% - 1.5rem);padding:1.25rem;overflow:auto}
+dialog::backdrop{background:#2009}
+dialog h2{margin:0 0 0.25rem;font-size:1.375rem}dialog p{margin:0.25rem 0 0.75rem;color:var(--dim);font-size:0.9375rem}
+dialog label{display:block;font-weight:600;margin:0.875rem 0 0.375rem}
+dialog select,dialog textarea,dialog button{width:100%;padding:0 0.75rem}
+dialog textarea{border:1px solid var(--line);border-radius:0.75rem;background:none;padding:0.625rem 0.75rem;min-height:5.625rem;resize:vertical}
+dialog input[type=file]{width:100%;font-size:1rem;padding:0.625rem 0}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:0.625rem;margin-top:0.75rem}
+.main{background:var(--me);color:var(--onme);font-weight:600}
+#err{color:var(--hot);font-weight:600}#err:empty{display:none}
+pre{overflow-x:auto;background:var(--in);padding:0.75rem;border-radius:0.75rem;font-size:0.8125rem}summary{padding:0.75rem 0;cursor:pointer;font-weight:600}
+</style>
+<div id="ctl"><div><input id="seek" type="range" min="0" max="1" step="0.01" value="0" aria-label="Position"><span id="clock">0:00 / 0:00</span></div>
+<div><button id="again" aria-label="Restart"><svg width="20" height="20" viewBox="0 0 24 24"><path d="M5 4h3v16H5zM20 4v16L9 12z"/></svg></button>
+<button id="play">Play</button>
+<button id="next" aria-label="Next message"><svg width="20" height="20" viewBox="0 0 24 24"><path d="M16 4h3v16h-3zM4 4l11 8-11 8z"/></svg></button>
+<select id="speed" aria-label="Speed"><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option><option value="4">4×</option></select>
+<button id="open" aria-label="Settings"><svg width="20" height="20" viewBox="0 0 24 24"><path d="M3 6h9v2H3zM18 6h3v2h-3zM13 4h4v6h-4zM3 16h3v2H3zM12 16h9v2h-9zM7 14h4v6H7z"/></svg></button></div></div>
+</main>
+<style>
+dialog .top{display:flex;align-items:center;gap:0.75rem}dialog .top h2{flex:1;margin:0}
+dialog .top button{width:2.75rem;padding:0;display:grid;place-items:center}
+dialog h3{font-size:1.125rem;margin:1.5rem 0 0;padding-top:1.25rem;border-top:1px solid var(--line)}
+dialog label.sw{display:flex;align-items:center;gap:0.75rem;min-height:2.75rem;margin:1rem 0 0;cursor:pointer}
+.sw span{flex:1}
+.sw input{appearance:none;margin:0;width:3.25rem;height:2rem;border-radius:99px;background:var(--dim);position:relative;flex:none;cursor:pointer;transition:background .15s}
+.sw input::after{content:"";position:absolute;top:0.25rem;left:0.25rem;width:1.5rem;height:1.5rem;border-radius:50%;background:var(--bg);transition:transform .15s}
+.sw input:checked{background:var(--me)}.sw input:checked::after{transform:translateX(1.25rem)}
+#hint{position:fixed;left:50%;top:6.5rem;transform:translateX(-50%);background:var(--ink);color:var(--bg);border-radius:99px;padding:0.625rem 1.125rem;font-size:0.9375rem;white-space:nowrap;pointer-events:none;transition:opacity .4s}
+#hint.off{opacity:0}
+#veil{position:fixed;inset:0;background:#000;opacity:0;pointer-events:none;transition:opacity 1.2s ease-in-out}
+#veil.on{opacity:1}
+#tint{width:100%;height:2.75rem;padding:0.25rem;border:1px solid var(--line);border-radius:0.75rem;background:var(--in);cursor:pointer}
+[hidden]{display:none!important}
+</style>
+<div id="veil" aria-hidden="true"></div>
+<div id="hint" class="off" aria-hidden="true">Triple-tap the chat for settings</div>
+<dialog id="dlg" aria-labelledby="dh"><div class="top"><h2 id="dh">Settings</h2><button id="close" aria-label="Close"><svg viewBox="0 0 24 24"><path d="M6.4 5L12 10.600 17.600 5 19 6.400 13.400 12 19 17.600 17.600 19 12 13.400 6.400 19 5 17.600 10.600 12 5 6.400z"/></svg></button></div>
+<div class="two"><button id="go" class="main">Continue</button><button id="re">Play from start</button></div>
+<label class="sw" for="bar"><span>Show playback controls</span><input id="bar" type="checkbox" role="switch"></label>
+<label for="look">Theme</label><select id="look"><option value="">Tomato (default)</option><option value="material">Material (Google-flavored)</option><option value="fluent">Fluent (Teams-flavored)</option></select>
+<div class="two"><div><label for="pace">Speed</label><select id="pace"></select></div>
+<div><label for="cap">Longest wait</label><select id="cap"><option value="3">3 seconds</option><option value="8" selected>8 seconds</option><option value="30">30 seconds</option><option value="max">As recorded</option></select></div></div>
+<label for="as">Whose phone is this?</label><select id="as"></select>
+<div class="two"><div><label for="loop">Start again after</label><select id="loop"><option value="off">Never</option><option value="3">3 seconds</option><option value="10">10 seconds</option><option value="30">30 seconds</option><option value="60">1 minute</option><option value="300">5 minutes</option></select></div>
+<div><label for="fade">Fade to</label><select id="fade"><option value="000000">Black</option><option value="ffffff">White</option><option value="own">Own color</option></select></div></div>
+<div id="own" hidden><label for="tint">Fade color</label><input id="tint" type="color" value="#c93a22"></div>
+<h3>Conversation</h3><p>Nothing is uploaded. This browser remembers the last conversation you load, and anyone using it can see it. Loading the sample deletes it.</p>
+<label for="file">Open a .json file or an exported chat .txt</label><input id="file" type="file" accept=".json,.txt,application/json,text/plain">
+<label for="paste">Or paste it</label><textarea id="paste" spellcheck="false"></textarea>
+<p id="err" role="alert"></p>
+<div class="two"><button id="use">Play pasted text</button><button id="sample">Load the sample</button></div>
+<details><summary>File format</summary><p>Times are in seconds. <b>wait</b> counts from the previous event. <b>typing</b> is how long the dots show before the message lands. Use <b>at</b> with a date and time in place of wait to replay a real log.</p>
+<pre>{
+  "title": "Team chat",
+  "me": "tom",
+  "start": "2026-12-23T10:00:00",
+  "participants": [
+    {"id":"mira","name":"Mira","color":"#0f6b78"},
+    {"id":"tom","name":"Tom"}
+  ],
+  "members": ["mira","tom"],
+  "events": [
+    {"type":"message","id":"m1","from":"mira",
+     "text":"Hello","wait":3,"typing":2},
+    {"type":"message","from":"tom","text":"Hi",
+     "replyTo":"m1","wait":4,"typing":1},
+    {"type":"reaction","from":"mira","to":"m1",
+     "emoji":"👍","wait":1},
+    {"type":"typing","from":"tom","seconds":3,"wait":1},
+    {"type":"join","who":"ben","by":"mira","wait":4},
+    {"type":"leave","who":"ben","wait":5},
+    {"type":"remove","who":"tom","by":"mira","wait":2},
+    {"type":"rename","title":"New name","by":"mira","wait":2},
+    {"type":"system","text":"Any notice","wait":1}
+  ]
+}</pre></details></dialog>
+<style>
+/* A theme is one block of overrides on data-look, plus an option in #look. */
+[data-look=material]{--field:light-dark(#d3e3fd,#0a1a33);--bg:light-dark(#fff,#131314);--in:light-dark(#e9eef6,#282a2c);--ink:light-dark(#1f1f1f,#e3e3e3);--dim:light-dark(#575b5f,#c4c7c5);--line:light-dark(#dde3ea,#37393b);--me:light-dark(#0b57d0,#a8c7fa);--onme:light-dark(#fff,#062e6f);--hot:light-dark(#0b57d0,#a8c7fa)}
+[data-look=material] body{font-family:Roboto,system-ui,sans-serif}
+[data-look=material] header{background:light-dark(#f0f4f9,#1e1f20);border:0;padding-block:1rem}
+[data-look=material] h1{font-weight:500;font-size:1.25rem}
+[data-look=material] .who,[data-look=material] .q b{font-weight:500}
+[data-look=material] .b{border-radius:0.25rem 1.375rem 1.375rem 0.25rem;padding:0.625rem 0.9375rem}
+[data-look=material] .first .b{border-radius:1.375rem 1.375rem 1.375rem 0.25rem}
+[data-look=material] .me .b{border-radius:1.375rem 0.25rem 0.25rem 1.375rem}
+[data-look=material] .me.first .b{border-radius:1.375rem 1.375rem 0.25rem 1.375rem}
+[data-look=material] .dots{border-radius:1.375rem 1.375rem 1.375rem 0.25rem}
+[data-look=material] .dots i{background:var(--me);animation-name:fade}
+[data-look=material] .sys{width:fit-content;margin:0.875rem auto;padding:0.3125rem 0.875rem;border-radius:0.5rem;background:light-dark(#f0f4f9,#1e1f20)}
+[data-look=material] .new .b{animation:rise .3s cubic-bezier(.05,.7,.1,1)}
+[data-look=material] #comp{border-color:transparent;background:var(--in);border-radius:1.75rem;padding:0.5rem 0.5rem 0.5rem 1.25rem}
+[data-look=material] #send{width:2.5rem;height:2.5rem}
+[data-look=material] #ctl{border:0;background:light-dark(#f0f4f9,#1e1f20);padding-top:0.5rem}
+[data-look=material] button,[data-look=material] #speed{border-radius:6.1875rem;font-weight:500}
+[data-look=material] #ctl button:not(#play),[data-look=material] #speed{background:light-dark(#d3e3fd,#004a77);color:light-dark(#041e49,#c2e7ff)}
+[data-look=material] dialog{border-radius:1.75rem}
+[data-look=fluent]{--field:light-dark(#dcdcf2,#111);--bg:light-dark(#f5f5f5,#1f1f1f);--in:light-dark(#fff,#2e2e2e);--ink:light-dark(#242424,#fff);--dim:light-dark(#5c5c5c,#b8b8b8);--line:light-dark(#dedede,#3d3d3d);--me:#5b5fc7;--onme:#fff;--hot:light-dark(#4f52b2,#aaaeff)}
+[data-look=fluent] body{font-family:"Segoe UI",system-ui,sans-serif}
+[data-look=fluent] header,[data-look=fluent] #ctl{background:light-dark(#fff,#292929)}
+[data-look=fluent] h1{font-weight:600}
+[data-look=fluent] .row .b{border-radius:0.375rem;padding:0.5rem 0.75rem;position:relative}
+[data-look=fluent] .me .b{background:light-dark(#e0e3fa,#3d3e78);color:var(--ink)}
+[data-look=fluent] .row.first{margin-top:0.875rem}
+[data-look=fluent] .first .b{margin-top:1.375rem}
+[data-look=fluent] .tm{display:none}
+[data-look=fluent] .who{display:block;position:absolute;top:-1.3125rem;left:1px;width:max-content;max-width:16.875rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:400;color:var(--dim)!important}
+[data-look=fluent] .me .who{left:auto;right:1px}
+[data-look=fluent] .who::after{content:attr(data-t)}
+[data-look=fluent] .row:not(.me) .who::after{margin-left:0.5rem}
+[data-look=fluent] .q{border-radius:0.25rem;border:1px solid var(--line);background:light-dark(#f5f5f5,#242424)}
+[data-look=fluent] .rx{margin-top:3px;padding:0}
+[data-look=fluent] .rx span{background:var(--in)}
+[data-look=fluent] .dots{border-radius:0.375rem;padding:0.75rem}
+[data-look=fluent] .dots i{width:0.375rem;height:0.375rem;background:var(--hot)}
+[data-look=fluent] .new .b{animation:rise .2s cubic-bezier(.1,.9,.2,1)}
+[data-look=fluent] #comp{border-radius:0.375rem;border-bottom:2px solid var(--me);background:var(--in)}
+[data-look=fluent] #send{border-radius:0.25rem}
+[data-look=fluent] button,[data-look=fluent] select,[data-look=fluent] textarea{border-radius:0.25rem;font-weight:600}
+[data-look=fluent] select,[data-look=fluent] textarea{font-weight:400}
+[data-look=fluent] button:not(#play,.main),[data-look=fluent] select{background:var(--in);border:1px solid var(--line)}
+[data-look=fluent] dialog{border-radius:0.5rem}
+@keyframes fade{0%,60%,100%{opacity:.25}30%{opacity:1}}
+@keyframes rise{from{transform:translateY(1.5rem);opacity:0}}
+</style>
+<style>
+/* Touch: a long press selects nothing, except where text is meant to be typed or copied. */
+body{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent;touch-action:manipulation}
+textarea,input,pre{-webkit-user-select:text;user-select:text;-webkit-touch-callout:default}
+/* Responsive: larger screens scale everything up, short ones get a compact layout. */
+@media(min-width:700px) and (min-height:600px){html{font-size:18px}}
+@media(min-width:1400px) and (min-height:850px){html{font-size:20px}}
+@media(min-width:1800px) and (min-height:950px){html{font-size:24px}}
+@media(min-width:1000px) and (min-height:1500px){html{font-size:28px}}
+@media(min-width:2400px) and (min-height:1300px){html{font-size:34px}}
+@media(min-width:1000px) and (min-height:600px) and (min-aspect-ratio:1/1){body{padding:1.25rem}#app{border-radius:1.75rem;overflow:hidden}}
+button svg{width:1.25rem;height:1.25rem}#send svg{width:1.125rem;height:1.125rem}
+@media(max-width:380px){#app #ctl div{gap:6px}#app #ctl button{padding:0 8px}#app #ctl #play{padding:0 2px}#app #speed{padding:0 2px;width:58px}}
+@media(max-height:480px){
+#app{max-width:none}
+#app header{padding:4px 16px}#app header>div:last-child{display:flex;align-items:baseline;gap:12px}
+#app h1{font-size:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}#sub{flex:1}#app header .av{width:28px;height:28px}
+#app #comp{margin:2px 14px 6px;padding-block:2px}#app #draft{max-height:24px}#app #send{width:30px;height:30px}
+#app #ctl{padding:4px 14px}.hide #app #ctl{display:none}
+#app #ctl{gap:12px}body:not(.hide) #ctl{display:flex}#ctl>div{flex:1}
+}
+</style>
+<script src="parse.js"></script>
+<script>
+{
+const $=i=>document.getElementById(i),view=$('view'),log=$('log'),typ=$('typ');
+let src=null,C=null,T=[],total=0,t=0,idx=0,playing=false,last=0,me='',title='',mem=[],prev=null,day='',els={},stick=true,typKey='';
+const el=(tag,cls,txt)=>{const e=document.createElement(tag);if(cls)e.className=cls;if(txt!=null)e.textContent=txt;return e};
+const P=id=>C.people[id],nm=id=>id===me?'You':P(id)?.name||id||'Someone';
+const av=id=>{const p=P(id),e=el('div','av',p.name.replace(/[^\p{L}\p{N} ]/gu,'').split(/\s+/).map(w=>w[0]).join('').slice(0,2).toUpperCase()||'#');e.style.background=p.color;e.title=p.name;return e};
+const hm=d=>d.toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'});
+const mmss=s=>{s=Math.floor(s);return Math.floor(s/60)+':'+String(s%60).padStart(2,'0')};
+const sys=(txt,anim)=>{log.append(el('div','sys'+(anim?' new':''),txt));prev=null};
+
+function head(active){
+  const others=active.filter(a=>a!==me);
+  $('title').textContent=title;
+  $('sub').className=others.length?'on':'';
+  $('sub').textContent=others.length?others.map(nm).join(' and ')+(others.length>1?' are':' is')+' typing…':mem.map(nm).join(', ');
+}
+function faces(){$('faces').replaceChildren(...mem.slice(0,4).map(av))}
+
+function apply(e,anim,draw=true){
+  const n=anim?' new':'';
+  if(e.type==='join'&&!mem.includes(e.who))mem.push(e.who);
+  if(e.type==='leave'||e.type==='remove')mem=mem.filter(m=>m!==e.who);
+  if(e.type==='rename')title=e.title;
+  if(!draw)return;
+  if(e.type==='typing')return;
+  const d=e.clock.toDateString();
+  if(d!==day){day=d;sys(e.clock.toLocaleDateString([],{weekday:'long',day:'numeric',month:'long'}))}
+  if(e.type==='message'){
+    const mine=e.from===me,first=!prev||prev.from!==e.from||e.clock-prev.clock>3e5;
+    const r=el('div','row'+(mine?' me':'')+(first?' first':'')+n),c=el('div','col'),b=el('div','b');
+    if(!mine)r.append(first?av(e.from):el('div','gap'));
+    if(first){const w=el('span','who',mine?'':nm(e.from));w.dataset.t=hm(e.clock);if(!mine)w.style.color=`color-mix(in srgb,${P(e.from).color} 55%,var(--ink))`;b.append(w)}
+    const o=e.replyTo&&C.events.find(x=>x.id===e.replyTo);
+    if(o){const q=el('span','q');q.append(el('b','',nm(o.from)),o.text.length>90?o.text.slice(0,88)+'…':o.text);b.append(q)}
+    b.append(e.text,el('span','tm',hm(e.clock)));c.append(b);r.append(c);log.append(r);
+    if(e.id)els[e.id]=c;prev=e;
+  }else if(e.type==='reaction'){
+    const c=els[e.to];if(!c)return;
+    let x=c.querySelector('.rx');if(!x)c.append(x=el('div','rx'));
+    const s=el('span',n.trim(),e.emoji);s.title=nm(e.from);x.append(s);
+  }else if(e.type==='join')sys(e.by?`${nm(e.by)} added ${e.who===me?'you':nm(e.who)}`:`${nm(e.who)} joined`,anim);
+  else if(e.type==='leave')sys(`${nm(e.who)} left`,anim);
+  else if(e.type==='remove')sys(`${nm(e.by)} removed ${e.who===me?'you':nm(e.who)}`,anim);
+  else if(e.type==='rename')sys(`${nm(e.by)} renamed the group to “${e.title}”`,anim);
+  else if(e.type==='system')sys(e.text,anim);
+}
+function reset(){log.replaceChildren();idx=0;mem=[...C.members];title=C.title;prev=null;day='';els={};if(C.note)sys(C.note)}
+
+function paint(anim){
+  let moved=false;
+  let target=idx;while(target<T.length&&T[target].land<=t)target++;
+  const from=target-300;
+  while(idx<target){apply(T[idx],anim,idx>=from);idx++;moved=true}
+  const act=[];let mine=null;
+  // Only messages whose dots can already be showing are checked.
+  for(let i=0;i<T.length;i++){const e=T[i];if(e.show>t&&i>idx+50)break;
+    if(e.show<=t&&t<e.hide){if(e.from===me){if(e.type==='message')mine=e}if(!act.includes(e.from))act.push(e.from)}}
+  const key=act.join()+me;
+  if(key!==typKey||moved){typKey=key;
+    const have=Object.fromEntries([...typ.children].map(r=>[r.dataset.id,r]));
+    typ.replaceChildren(...act.filter(a=>a!==me).map(a=>{if(have[a])return have[a];const r=el('div','row first');r.dataset.id=a;const d=el('div','dots');d.append(el('i'),el('i'),el('i'));r.append(av(a),d);return r}));
+    head(act);faces();if(stick)view.scrollTop=view.scrollHeight}
+  const chars=mine?[...mine.text]:null;
+  const s=mine?chars.slice(0,Math.ceil(chars.length*Math.min(1,(t-mine.show)/Math.max(.1,(mine.hide-mine.show)*.9)))).join(''):'';
+  $('draft').className=s?'on':'';
+  if($('draft').textContent!==(s||'Message')){$('draft').replaceChildren(el('div','',s||'Message'))}
+  $('seek').value=t;$('clock').textContent=mmss(t)+' / '+mmss(total);
+  $('play').textContent=playing?'Pause':t>=total?'Replay':'Play';
+}
+// At the end: wait, fade to the chosen colour, rewind behind it, fade back in and play.
+let timers=[],armed=false;
+function disarm(){timers.forEach(clearTimeout);timers=[];armed=false;$('veil').className=''}
+function arm(){disarm();if(!C||ui.loop==='off')return;armed=true;const d=ui.loop*1000;
+  timers=[setTimeout(()=>$('veil').className='on',d),
+    setTimeout(()=>{reset();t=0;stick=true;typKey='?';paint(false)},d+1300),
+    setTimeout(()=>play(true),d+1800)]}
+function seek(x){disarm();const nt=Math.max(0,Math.min(total,x));if(nt<t)reset();t=nt;stick=true;typKey='?';paint(false)}
+function tick(now){
+  if(!playing)return;
+  t=Math.min(total,t+Math.min(.25,(now-last)/1000)*+$('speed').value);last=now;
+  if(t>=total){playing=false;arm()}
+  paint(true);if(playing)requestAnimationFrame(tick);
+}
+function play(on){disarm();if(on&&t>=total)seek(0);const was=playing;playing=on;if(on&&!was){last=performance.now();requestAnimationFrame(tick)}paint(false)}
+
+function retime(){({items:T,total}=ChatFile.timeline(C,$('cap').value==='max'?1e9:+$('cap').value));$('seek').max=total}
+function load(text,opt={}){
+  const c=ChatFile.parse(text);
+  C=c;src=text;{const ids=Object.keys(c.people);me=ids[opt.as-1]??c.me;ui.as=me===c.me?'':String(ids.indexOf(me)+1)}
+  $('as').replaceChildren(...Object.values(c.people).map(p=>{const o=el('option','',p.name);o.value=p.id;return o}));$('as').value=me;
+  retime();reset();t=0;seek(opt.t||0);play(opt.play!==false);
+}
+const toast=m=>{$('hint').textContent=m;$('hint').className='';setTimeout(()=>$('hint').className='off',4500)};
+// The last conversation the viewer loaded is kept in this browser; loading the sample removes it.
+const keep=text=>{try{if(text==null)localStorage.removeItem('chat-src');else localStorage.setItem('chat-src',text)}
+  catch{try{localStorage.removeItem('chat-src')}catch{}if(text!=null)toast('Playing, but not remembered')}};
+const tryLoad=(text,own=true)=>{try{load(text);keep(own?text:null);save();resume=false;$('err').textContent='';$('dlg').close()}catch(e){$('err').textContent=e.message}};
+let resume=false;
+const sample=async()=>{const r=await fetch('first-principles.json');if(!r.ok)throw Error('The sample could not be loaded.');return r.text()};
+
+$('play').onclick=()=>C&&play(!playing);
+$('again').onclick=()=>{if(C){seek(0);play(true)}};
+$('next').onclick=()=>{if(!C)return;const e=T.find(e=>e.land>t+.001&&e.type!=='typing');seek(e?e.land:total)};
+$('seek').oninput=e=>C&&seek(+e.target.value);
+const settings=()=>{if($('dlg').open)return;resume=playing||armed&&t<total;if(C)play(false);$('go').textContent=C&&t>=total?'Replay':'Continue';$('err').textContent='';$('hint').className='off';$('dlg').showModal();$('dlg').scrollTop=0};
+$('open').onclick=settings;
+$('dlg').onclose=()=>{if(resume)play(true);else if(C&&t>=total)arm();resume=false};
+$('dlg').onclick=e=>{if(e.target===$('dlg')){const b=$('dlg').getBoundingClientRect();if(e.clientX<b.left||e.clientX>b.right||e.clientY<b.top||e.clientY>b.bottom)$('dlg').close()}};
+$('close').onclick=()=>$('dlg').close();
+$('go').onclick=()=>{resume=!!C;$('dlg').close()};
+$('re').onclick=()=>{if(C)seek(0);resume=!!C;$('dlg').close()};
+
+// Triple tap anywhere on the chat, header or input field.
+let taps=[];
+$('app').onclick=e=>{if(e.target.closest('#ctl'))return;
+  const n={x:e.clientX,y:e.clientY,at:e.timeStamp},p=taps.at(-1);
+  if(p&&(n.at-p.at>450||Math.hypot(n.x-p.x,n.y-p.y)>50))taps=[];
+  taps.push(n);if(taps.length>=3){taps=[];settings()}};
+
+// Interface settings live in the address as a plain name, such as #look-fluent-speed-2-controls-on.
+// Only values that differ from the default are written. The browser keeps a copy for when the address has none.
+const DEF={look:'',speed:'1',wait:'8',as:'',loop:'10',fade:'000000',controls:'off'},OK={look:/^(material|fluent)$/,speed:/^(05|1|2|4)$/,wait:/^(3|8|30|max)$/,as:/^\d{1,3}$/,loop:/^(off|3|10|30|60|300)$/,fade:/^[0-9a-f]{6}$/,controls:/^(on|off)$/};
+const ui={...DEF};
+$('pace').innerHTML=$('speed').innerHTML;
+const write=()=>Object.keys(DEF).filter(k=>ui[k]!==DEF[k]).map(k=>k+'-'+ui[k]).join('-');
+const read=h=>{const a=h.replace(/^#/,'').split('-');Object.assign(ui,DEF);for(let i=0;i<a.length-1;i+=2)if(OK[a[i]]?.test(a[i+1]))ui[a[i]]=a[i+1]};
+const show=()=>{const d=document.documentElement;if(ui.look)d.dataset.look=ui.look;else delete d.dataset.look;
+  $('look').value=ui.look;$('speed').value=$('pace').value=ui.speed==='05'?'0.5':ui.speed;$('cap').value=ui.wait;$('loop').value=ui.loop;$('veil').style.background='#'+ui.fade;
+  {const own=!/^(0{6}|f{6})$/.test(ui.fade);$('fade').value=own?'own':ui.fade;$('own').hidden=!own;if(own)$('tint').value='#'+ui.fade}
+  $('bar').checked=ui.controls==='on';document.body.classList.toggle('hide',ui.controls!=='on');if(stick)view.scrollTop=view.scrollHeight};
+const save=()=>{const h=write();try{localStorage.setItem('chat-ui',h)}catch{}if(location.hash.slice(1)!==h)location.hash=h};
+const set=(k,v)=>{ui[k]=v;show();save()};
+const recap=()=>{if(!C)return;const i=idx,end=t>=total;retime();const k=end?total:i?T[i-1].land:0;reset();t=0;seek(k)};
+const side=()=>{if(!C)return;const k=t;me=Object.keys(C.people)[ui.as-1]??C.me;$('as').value=me;reset();t=0;seek(k)};
+addEventListener('hashchange',()=>{if(location.hash.slice(1)===write())return;const on=playing,end=t>=total;read(location.hash);show();recap();side();if(end&&!$('dlg').open)arm();else if(on)play(true)});
+$('look').onchange=e=>set('look',e.target.value);
+$('speed').onchange=$('pace').onchange=e=>set('speed',e.target.value.replace('.',''));
+$('cap').onchange=e=>{set('wait',e.target.value);recap()};
+$('loop').onchange=e=>set('loop',e.target.value);
+$('fade').onchange=e=>set('fade',e.target.value==='own'?$('tint').value.slice(1):e.target.value);
+$('tint').onchange=e=>set('fade',e.target.value.slice(1));
+$('bar').onchange=e=>set('controls',e.target.checked?'on':'off');
+$('as').onchange=e=>{const v=e.target.value;set('as',v===C.me?'':String(Object.keys(C.people).indexOf(v)+1));side()};
+$('file').onchange=async e=>{const f=e.target.files[0];if(f)tryLoad(await f.text());e.target.value=''};
+$('use').onclick=()=>tryLoad($('paste').value);
+$('sample').onclick=async()=>{try{tryLoad(await sample(),false)}catch(e){$('err').textContent=e.message}};
+view.onscroll=()=>{stick=view.scrollHeight-view.scrollTop-view.clientHeight<80};
+const ro=new ResizeObserver(()=>{if(stick)view.scrollTop=view.scrollHeight});ro.observe(view);
+document.onkeydown=e=>{if($('dlg').open||/INPUT|SELECT|BUTTON|TEXTAREA/.test(e.target.tagName))return;
+  if(e.key===' '){e.preventDefault();$('play').click()}if(e.key==='ArrowRight')$('next').click();if(e.key==='s')settings()};
+
+const hot=window.claude?.hot;
+hot?.snapshot?.(()=>({src,t,playing:playing||armed,as:ui.as,paste:$('paste').value}));
+const boot=async d=>{
+  let h=location.hash,seen=null;
+  try{if(h.length<2)h=localStorage.getItem('chat-ui')||'';seen=localStorage.getItem('chat-hint');localStorage.setItem('chat-hint','1')}catch{}
+  read(h);show();if(d?.paste)$('paste').value=d.paste;
+  let kept=null;try{kept=localStorage.getItem('chat-src')}catch{}
+  try{if(d?.src)load(d.src,{as:d.as,t:d.t,play:d.playing});
+    else{let ok=false;if(kept)try{load(kept,{as:ui.as});ok=true}catch{}if(!ok)load(await sample(),{as:ui.as})}}
+  catch(e){$('sub').textContent='Triple-tap to open a conversation'}
+  const k=write();if(location.hash.slice(1)!==k)location.hash=k;
+  if(!seen&&ui.controls==='off')toast('Triple-tap the chat for settings')
+};
+hot?.ready?hot.ready(boot):boot(hot?.data);
+}
+</script></body></html>
