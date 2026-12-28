@@ -291,6 +291,104 @@ function cardHead(title, color, hint = '') {
   }</div>`
 }
 
+/* ---------- Accordion sections (view state only, never saved in the file) ---------- */
+
+const FOLD_KEY = 'ep-folded'
+const SECTIONS = ['slide', 'narration', 'music', 'notes']
+let folded = new Set()
+try {
+  folded = new Set(JSON.parse(localStorage.getItem(FOLD_KEY) || '[]'))
+} catch {
+  folded = new Set()
+}
+
+function saveFolded() {
+  try {
+    localStorage.setItem(FOLD_KEY, JSON.stringify([...folded]))
+  } catch {
+    /* storage unavailable: folds simply last for this session */
+  }
+}
+
+function pruneFolded() {
+  const p = store.getProject()
+  if (!p) return
+  const ids = new Set(p.cues.map((c) => c.id))
+  const before = folded.size
+  for (const key of [...folded]) if (!ids.has(key.split(':')[0])) folded.delete(key)
+  if (folded.size !== before) saveFolded()
+}
+
+const foldKey = (cueId, section) => `${cueId}:${section}`
+
+function words(text, n = 9) {
+  const w = text.trim().split(/\s+/).filter(Boolean)
+  return w.length ? w.slice(0, n).join(' ') + (w.length > n ? '…' : '') : ''
+}
+
+function peek(cue, section) {
+  let parts = []
+  if (section === 'slide') {
+    parts = [cue.slide.caption.trim() || (cue.slide.mediaId ? store.mediaInfo(cue.slide.mediaId)?.name || 'Image' : '')]
+  } else if (section === 'narration') {
+    const who = cue.narration.speaker.trim()
+    const said = words(cue.narration.text)
+    parts = [said ? (who ? `${who}: ${said}` : said) : who]
+  } else if (section === 'music') {
+    const m = cue.music
+    const media = [m.audioId && 'audio', m.scoreIds.length && `${m.scoreIds.length} score page${m.scoreIds.length === 1 ? '' : 's'}`].filter(Boolean)
+    parts = [[m.piece.trim(), m.composer.trim()].filter(Boolean).join(' – ') || words(m.instruction, 7), media.join(', ')]
+  } else {
+    parts = [words(cue.techNotes) || (cue.credits.trim() ? `Credits: ${words(cue.credits, 5)}` : '')]
+  }
+  const text = parts.filter(Boolean).join(' · ')
+  return text ? esc(text) : '<span class="acc-empty">Empty</span>'
+}
+
+function accSection(cue, section, { title, color, hint, body }) {
+  const open = !folded.has(foldKey(cue.id, section))
+  return `<details class="card acc" data-acc="${section}" data-cue="${esc(cue.id)}"${open ? ' open' : ''}>
+    <summary class="card-head">
+      ${color ? `<span class="dot" style="background:var(${color})"></span>` : ''}
+      <span class="acc-title">${esc(title)}</span>
+      <span class="hint">${esc(hint)}</span>
+      <span class="acc-peek">${peek(cue, section)}</span>
+      <svg class="acc-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+    </summary>
+    <div class="acc-body">${body}</div>
+  </details>`
+}
+
+const foldButtonLabel = (anyOpen) => (anyOpen ? `${icons.up}Collapse sections` : `${icons.down}Expand sections`)
+
+function syncFoldButton() {
+  const btn = editor().querySelector('[data-action="acc-all"]')
+  if (btn) btn.innerHTML = foldButtonLabel(Boolean(editor().querySelector('details.acc[open]')))
+}
+
+function onToggle(e) {
+  const d = e.target
+  if (!(d instanceof HTMLDetailsElement) || !d.classList.contains('acc')) return
+  const key = foldKey(d.dataset.cue, d.dataset.acc)
+  if (d.open) folded.delete(key)
+  else {
+    folded.add(key)
+    for (const a of d.querySelectorAll('audio')) a.pause()
+  }
+  saveFolded()
+  // The preview shown on a folded header must reflect what was just typed.
+  const cue = store.getProject()?.cues.find((c) => c.id === d.dataset.cue)
+  const preview = d.querySelector('.acc-peek')
+  if (cue && preview) preview.innerHTML = peek(cue, d.dataset.acc)
+  syncFoldButton()
+}
+
+function toggleAllSections() {
+  const all = [...editor().querySelectorAll('details.acc')]
+  const open = !all.some((d) => d.open)
+  for (const d of all) d.open = open
+}
+
 function missingBlock(what, pickAction, removeAction) {
   return `<div class="missing"><span>The ${what} file is missing from this project (it was not included in the opened file).</span>
     <button type="button" class="btn btn-sm" data-action="${pickAction}">${icons.upload}Replace</button>
@@ -369,6 +467,7 @@ function cueHtml(cue, index, total) {
       <div class="head-actions">
         <button type="button" class="btn btn-sm" data-action="cue-up" aria-label="Move cue earlier" title="Move earlier" ${index === 0 ? 'disabled' : ''}>${icons.up}</button>
         <button type="button" class="btn btn-sm" data-action="cue-down" aria-label="Move cue later" title="Move later" ${index === total - 1 ? 'disabled' : ''}>${icons.down}</button>
+        <button type="button" class="btn btn-sm" data-action="acc-all">${foldButtonLabel(SECTIONS.some((s) => !folded.has(foldKey(cue.id, s))))}</button>
         <button type="button" class="btn btn-sm" data-action="cue-dup">${icons.copy}Duplicate</button>
         <button type="button" class="btn btn-sm btn-danger" data-action="cue-del">${icons.trash}Delete</button>
       </div>
@@ -388,63 +487,73 @@ function cueHtml(cue, index, total) {
       </div>
     </section>
 
-    <section class="card">
-      ${cardHead('Slide', '--chip-slide', 'Shown on the screen')}
-      ${slideHtml(cue)}
-      <div class="grid" style="margin-top:14px">
-        ${field({ label: 'Caption', hint: '(optional)', bind: 'slide.caption', value: cue.slide.caption, placeholder: 'What the slide shows, or text on it' })}
-      </div>
-    </section>
+    ${accSection(cue, 'slide', {
+      title: 'Slide',
+      color: '--chip-slide',
+      hint: 'Shown on the screen',
+      body: `${slideHtml(cue)}
+        <div class="grid" style="margin-top:14px">
+          ${field({ label: 'Caption', hint: '(optional)', bind: 'slide.caption', value: cue.slide.caption, placeholder: 'What the slide shows, or text on it' })}
+        </div>`,
+    })}
 
-    <section class="card">
-      ${cardHead('Narration', '--chip-narration', 'Spoken text')}
-      <div class="grid">
-        ${field({ label: 'Speaker', bind: 'narration.speaker', value: cue.narration.speaker, placeholder: 'e.g. Narrator, Cellist' })}
-        ${field({
-          label: 'Text',
-          bind: 'narration.text',
-          value: cue.narration.text,
-          type: 'textarea',
-          inputCls: 'narration',
-          placeholder: 'Write the narration exactly as it should be spoken…',
-        })}
-      </div>
-    </section>
+    ${accSection(cue, 'narration', {
+      title: 'Narration',
+      color: '--chip-narration',
+      hint: 'Spoken text',
+      body: `<div class="grid">
+          ${field({ label: 'Speaker', bind: 'narration.speaker', value: cue.narration.speaker, placeholder: 'e.g. Narrator, Cellist' })}
+          ${field({
+            label: 'Text',
+            hint: '([Chapter heading] and (directions) are styled in print)',
+            bind: 'narration.text',
+            value: cue.narration.text,
+            type: 'textarea',
+            inputCls: 'narration',
+            placeholder: 'Write the narration exactly as it should be spoken…',
+          })}
+        </div>`,
+    })}
 
-    <section class="card">
-      ${cardHead('Music', '--chip-music', 'Played live or from audio')}
-      <div class="grid grid-2">
-        ${field({ label: 'Piece / movement', bind: 'music.piece', value: cue.music.piece, placeholder: 'e.g. String Quartet No. 12, II. Lento' })}
-        ${field({ label: 'Composer', bind: 'music.composer', value: cue.music.composer, placeholder: 'e.g. Antonín Dvořák' })}
-        ${field({
-          label: 'Instruction / trigger',
-          bind: 'music.instruction',
-          value: cue.music.instruction,
-          type: 'textarea',
-          cls: 'field-wide',
-          placeholder: 'e.g. Start after “…the river wakes.” Attacca into cue 5. Bars 1–48 only.',
-        })}
-      </div>
-      <div class="sub-label">Audio</div>
-      ${audioHtml(cue)}
-      <div class="sub-label">Score excerpts <span class="hint" style="font-weight:400;color:var(--ink-3)">${cue.music.scoreIds.length ? `${cue.music.scoreIds.length} page(s)` : ''}</span></div>
-      ${scoresHtml(cue)}
-    </section>
+    ${accSection(cue, 'music', {
+      title: 'Music',
+      color: '--chip-music',
+      hint: 'Played live or from audio',
+      body: `<div class="grid grid-2">
+          ${field({ label: 'Piece / movement', bind: 'music.piece', value: cue.music.piece, placeholder: 'e.g. String Quartet No. 12, II. Lento' })}
+          ${field({ label: 'Composer', bind: 'music.composer', value: cue.music.composer, placeholder: 'e.g. Antonín Dvořák' })}
+          ${field({
+            label: 'Instruction / trigger',
+            hint: '(a quoted “phrase” places this in the narrator script)',
+            bind: 'music.instruction',
+            value: cue.music.instruction,
+            type: 'textarea',
+            cls: 'field-wide',
+            placeholder: 'e.g. Start after “…the river wakes.” Attacca into cue 5. Bars 1–48 only.',
+          })}
+        </div>
+        <div class="sub-label">Audio</div>
+        ${audioHtml(cue)}
+        <div class="sub-label">Score excerpts <span class="hint" style="font-weight:400;color:var(--ink-3)">${cue.music.scoreIds.length ? `${cue.music.scoreIds.length} page(s)` : ''}</span></div>
+        ${scoresHtml(cue)}`,
+    })}
 
-    <section class="card">
-      ${cardHead('Stage & tech notes', null)}
-      <div class="grid">
-        ${field({
-          label: 'Notes',
-          hint: '(light, sound, stage, entrances)',
-          bind: 'techNotes',
-          value: cue.techNotes,
-          type: 'textarea',
-          placeholder: 'e.g. House lights to 30%. Narrator moves to lectern. Fade slide on last chord.',
-        })}
-        ${field({ label: 'Credits / rights', hint: '(images, recordings, texts)', bind: 'credits', value: cue.credits, placeholder: 'e.g. Photo: © Jane Doe, CC BY 4.0' })}
-      </div>
-    </section>
+    ${accSection(cue, 'notes', {
+      title: 'Stage & tech notes',
+      color: null,
+      hint: 'Light, sound, stage, credits',
+      body: `<div class="grid">
+          ${field({
+            label: 'Notes',
+            hint: '(light, sound, stage, entrances)',
+            bind: 'techNotes',
+            value: cue.techNotes,
+            type: 'textarea',
+            placeholder: 'e.g. House lights to 30%. Narrator moves to lectern. Fade slide on last chord.',
+          })}
+          ${field({ label: 'Credits / rights', hint: '(images, recordings, texts)', bind: 'credits', value: cue.credits, placeholder: 'e.g. Photo: © Jane Doe, CC BY 4.0' })}
+        </div>`,
+    })}
   </div>`
 }
 
@@ -629,6 +738,8 @@ async function onEditorClick(e) {
       return moveCue(cueId, -1)
     case 'cue-down':
       return moveCue(cueId, 1)
+    case 'acc-all':
+      return toggleAllSections()
     case 'cue-dup':
       return duplicateCue()
     case 'cue-del':
@@ -782,6 +893,7 @@ function onStoreChange(event) {
   if (event.type === 'load') {
     selected = 'meta'
     renderedItem = null
+    pruneFolded()
     document.body.classList.remove('show-editor')
   }
   renderList()
@@ -798,6 +910,8 @@ export function initEditor() {
   root.addEventListener('input', onFieldInput)
   root.addEventListener('change', onFieldChange)
   root.addEventListener('click', onEditorClick)
+  // `toggle` does not bubble, so listen in the capture phase.
+  root.addEventListener('toggle', onToggle, true)
 
   $('#nav-meta').addEventListener('click', () => select('meta'))
   $('#btn-add-cue').addEventListener('click', addCue)

@@ -3,7 +3,7 @@ import * as db from './db.js'
 import { $, $$, toast, confirmDialog, alertDialog, busy, pickFiles, formatDateTime, formatBytes } from './ui.js'
 import { initEditor, STORAGE_WARN_BYTES } from './editor.js'
 import { readProjectFile, normalizeProject, buildEnsemble, buildJson, exportFileName, downloadBlob, OPEN_ACCEPT } from './io.js'
-import { printLayout } from './print.js'
+import { printLayout, loadOptions, saveOptions } from './print.js'
 
 const AUTOSAVE_MS = 500
 
@@ -194,6 +194,47 @@ function updateThemeLabel() {
   $('#theme-label').textContent = dark ? 'Light mode' : 'Stage mode (dark)'
 }
 
+/* ---------- Print dialog ---------- */
+
+const PRINT_TOGGLES = ['cover', 'thumbs', 'captions', 'narration', 'music', 'scores', 'notes', 'credits']
+
+function syncPrintToggles() {
+  const layout = $('#print-form').elements.layout.value
+  for (const label of $$('.pf-include label')) label.hidden = !label.dataset.layouts.split(' ').includes(layout)
+}
+
+function openPrintDialog(layout) {
+  const form = $('#print-form')
+  const o = loadOptions()
+  if (layout) o.layout = layout
+  form.elements.layout.value = o.layout
+  form.elements.paper.value = o.paper
+  form.elements.size.value = o.size
+  for (const name of PRINT_TOGGLES) form.elements[name].checked = Boolean(o[name])
+  syncPrintToggles()
+  const dlg = $('#print-dialog')
+  dlg.returnValue = '' // otherwise pressing Escape would repeat the previous choice
+  dlg.showModal()
+}
+
+function readPrintForm() {
+  const f = $('#print-form').elements
+  const o = { layout: f.layout.value, paper: f.paper.value, size: f.size.value }
+  for (const name of PRINT_TOGGLES) o[name] = f[name].checked
+  return o
+}
+
+function bindPrintDialog() {
+  const dlg = $('#print-dialog')
+  $('#print-form').elements.layout.addEventListener('change', syncPrintToggles)
+  dlg.addEventListener('close', () => {
+    if (dlg.returnValue !== 'print') return
+    const opts = readPrintForm()
+    saveOptions(opts)
+    printLayout(opts.layout, opts)
+  })
+}
+
 /* ---------- Bindings ---------- */
 
 function closeMenus(except) {
@@ -217,7 +258,7 @@ function bindToolbar() {
     const btn = e.target.closest('[data-print]')
     if (!btn) return
     closeMenus()
-    printLayout(btn.dataset.print)
+    openPrintDialog(btn.dataset.print)
   })
 
   $('#menu-more').addEventListener('click', (e) => {
@@ -290,7 +331,7 @@ function bindGlobalDrop() {
 function bindShortcuts() {
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') closeMenus()
-    if (!started || $('#app').hidden || $('#dialog').open) return
+    if (!started || $('#app').hidden || $('#dialog').open || $('#print-dialog').open) return
     const mod = e.metaKey || e.ctrlKey
     if (!mod) return
     const key = e.key.toLowerCase()
@@ -305,7 +346,7 @@ function bindShortcuts() {
       saveEnsemble()
     } else if (key === 'p') {
       e.preventDefault()
-      printLayout('full')
+      openPrintDialog()
     }
   })
 
@@ -336,6 +377,7 @@ async function boot() {
   initEditor()
   bindToolbar()
   bindStart()
+  bindPrintDialog()
   bindGlobalDrop()
   bindShortcuts()
   store.subscribe(onStoreEvent)

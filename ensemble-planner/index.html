@@ -151,6 +151,47 @@
     </form>
   </dialog>
 
+  <dialog id="print-dialog" class="dialog print-dialog" aria-labelledby="print-title">
+    <form method="dialog" id="print-form">
+      <h2 id="print-title">Print or save as PDF</h2>
+      <p class="pf-hint">Choose what goes on the page. In the next step pick “Save as PDF” as the destination to get a file.</p>
+
+      <div class="pf-row">
+        <label class="pf-field pf-wide"><span>Layout</span>
+          <select name="layout">
+            <option value="full">Full script (storyboard)</option>
+            <option value="narrator">Narrator script</option>
+            <option value="tech">Technician cue sheet</option>
+            <option value="musician">Musician run sheet</option>
+          </select>
+        </label>
+        <label class="pf-field"><span>Paper</span>
+          <select name="paper"><option value="a4">A4</option><option value="letter">Letter</option></select>
+        </label>
+        <label class="pf-field"><span>Text size</span>
+          <select name="size"><option value="normal">Normal</option><option value="large">Large</option><option value="xlarge">Extra large</option></select>
+        </label>
+      </div>
+
+      <fieldset class="pf-include">
+        <legend>Include</legend>
+        <label data-layouts="full narrator tech musician"><input type="checkbox" name="cover"> Performers, date, venue and general notes</label>
+        <label data-layouts="full tech"><input type="checkbox" name="thumbs"> Slide thumbnails</label>
+        <label data-layouts="full tech"><input type="checkbox" name="captions"> Slide captions</label>
+        <label data-layouts="full tech musician"><input type="checkbox" name="narration"> Narration</label>
+        <label data-layouts="full narrator tech"><input type="checkbox" name="music"> Music details and cues</label>
+        <label data-layouts="full musician"><input type="checkbox" name="scores"> Score pages</label>
+        <label data-layouts="full tech musician"><input type="checkbox" name="notes"> Stage and tech notes</label>
+        <label data-layouts="full"><input type="checkbox" name="credits"> Credits and rights</label>
+      </fieldset>
+
+      <div class="dialog-actions">
+        <button value="cancel" class="btn" id="print-cancel">Cancel</button>
+        <button value="print" class="btn btn-primary" id="print-go">Print / Save as PDF</button>
+      </div>
+    </form>
+  </dialog>
+
   <div id="busy" class="busy" hidden><div class="spinner" aria-hidden="true"></div><span id="busy-text">Working…</span></div>
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 

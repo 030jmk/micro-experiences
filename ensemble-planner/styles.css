@@ -1,7 +1,7 @@
 /* Chinese, Japanese and Korean text: used only for those characters, so Latin type is unaffected. */
 @font-face {
   font-family: "EP CJK Sans";
-  src: local("PingFangSC-Regular"), local("PingFang SC Regular"), local("PingFang SC"), local("HiraginoSansGB-W3"), local("Hiragino Sans GB W3"), local("Hiragino Sans GB"), local("Microsoft YaHei"), local("Noto Sans CJK SC"), local("Noto Sans SC");
+  src: local("PingFangSC-Regular"), local("PingFang SC Regular"), local("PingFang SC"), local("HiraginoSansGB-W3"), local("Hiragino Sans GB W3"), local("Hiragino Sans GB"), local("Microsoft YaHei"), local("Noto Sans CJK SC"), local("Noto Sans SC"), local("STHeitiSC-Light"), local("Heiti SC"), local("Arial Unicode MS"), local("Songti SC"), local("STSong");
   unicode-range: U+2E80-2FDF, U+3000-303F, U+3040-30FF, U+3400-4DBF, U+4E00-9FFF, U+AC00-D7AF, U+F900-FAFF, U+FE30-FE4F, U+FF00-FFEF;
 }
 
@@ -30,7 +30,7 @@
   --chip-music: #8a6418;
 
   --serif: "EP CJK Serif", "Iowan Old Style", "Palatino Linotype", Palatino, "Book Antiqua", Georgia, serif;
-  --sans: "EP CJK Sans", system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --sans: "EP CJK Sans", "EP CJK Serif", system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
 
   --radius: 10px;
   --radius-sm: 6px;
@@ -623,6 +623,70 @@ summary::-webkit-details-marker {
   color: var(--ink-3);
 }
 
+/* Accordion sections */
+
+.acc > summary.card-head {
+  margin-bottom: 0;
+  min-height: 44px;
+  cursor: pointer;
+  user-select: none;
+  border-radius: var(--radius-sm);
+}
+
+.acc > summary.card-head:focus-visible {
+  outline-offset: 4px;
+}
+
+.acc[open] > summary.card-head {
+  margin-bottom: 14px;
+}
+
+.acc-title {
+  font: 600 19px/1.2 var(--serif);
+  letter-spacing: 0.005em;
+}
+
+.acc-peek {
+  display: none;
+  margin-left: auto;
+  flex: 1;
+  min-width: 0;
+  text-align: right;
+  font-size: 13px;
+  color: var(--ink-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.acc:not([open]) .acc-peek {
+  display: block;
+}
+
+.acc:not([open]) > summary .hint {
+  display: none;
+}
+
+.acc-empty {
+  color: var(--ink-3);
+  font-style: italic;
+}
+
+.acc-chevron {
+  width: 18px;
+  height: 18px;
+  color: var(--ink-3);
+  transition: transform 0.15s;
+}
+
+.acc[open] > summary .acc-chevron {
+  transform: rotate(180deg);
+}
+
+.acc > summary:hover .acc-chevron {
+  color: var(--ink);
+}
+
 .grid {
   display: grid;
   gap: 14px;
@@ -1176,6 +1240,83 @@ summary::-webkit-details-marker {
   color: #fff;
 }
 
+.print-dialog {
+  width: min(520px, calc(100vw - 32px));
+  max-height: calc(100dvh - 32px);
+  overflow-y: auto;
+}
+
+.pf-hint {
+  font-size: 13px;
+}
+
+.pf-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.pf-wide {
+  grid-column: 1 / -1;
+}
+
+.pf-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.pf-field > span,
+.pf-include legend {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink-2);
+}
+
+.pf-field select {
+  min-height: 42px;
+  padding: 0 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  background: var(--paper);
+  color: var(--ink);
+  font: 15px var(--sans);
+}
+
+.pf-include {
+  margin: 0 0 18px;
+  padding: 0;
+  border: 0;
+  display: grid;
+  gap: 2px;
+}
+
+.pf-include legend {
+  padding: 0;
+  margin-bottom: 6px;
+}
+
+.pf-include label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 36px;
+  color: var(--ink);
+  cursor: pointer;
+}
+
+.pf-include input {
+  width: 18px;
+  height: 18px;
+  accent-color: var(--accent);
+  flex: none;
+}
+
+.pf-include label[hidden] {
+  display: none;
+}
+
 .toast {
   position: fixed;
   left: 50%;
@@ -1319,6 +1460,14 @@ summary::-webkit-details-marker {
     padding: 14px 14px 16px;
   }
 
+  .acc > summary .hint {
+    display: none;
+  }
+
+  .acc-title {
+    white-space: nowrap;
+  }
+
   .grid-2 {
     grid-template-columns: 1fr;
   }
@@ -1376,7 +1525,6 @@ summary::-webkit-details-marker {
 
 @media print {
   @page {
-    size: A4;
     margin: 18mm 16mm 18mm;
   }
 
@@ -1403,7 +1551,7 @@ summary::-webkit-details-marker {
 
   .print-root {
     display: block !important;
-    font: 11pt/1.45 var(--serif);
+    font: calc(11pt * var(--pr-scale, 1))/1.45 var(--serif);
     color: #000;
   }
 }
@@ -1541,44 +1689,213 @@ summary::-webkit-details-marker {
   color: #a00;
 }
 
-/* Narrator */
+/* Shared narration styles: directions, chapters and music callouts */
 
-.pr-narrator .pr-narr {
-  margin-top: 14pt;
+.pr-p {
+  margin: 0 0 0.6em;
+  white-space: pre-wrap;
   orphans: 3;
   widows: 3;
 }
 
-.pr-narrator .pr-marker {
-  font: 600 9pt var(--sans);
-  color: #444;
-  border-top: 1px dashed #888;
-  padding-top: 4pt;
-  margin-bottom: 4pt;
-  break-after: avoid;
-  page-break-after: avoid;
+.pr-dir {
+  font-family: var(--sans);
+  font-style: italic;
+  font-size: 0.8em;
+  color: #555;
 }
 
-.pr-narrator .pr-big {
-  font: 16pt/1.6 var(--serif);
+.pr-dir-block {
+  margin: 0 0 0.6em;
+  font: italic 0.85em/1.4 var(--sans);
+  color: #555;
   white-space: pre-wrap;
 }
 
-.pr-narrator .pr-speaker {
-  font: 700 10pt var(--sans);
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
-  margin-bottom: 2pt;
+.pr-chapter {
+  margin: 22pt 0 6pt;
+  padding-bottom: 3pt;
+  border-bottom: 1px solid #000;
+  font: 600 calc(14pt * var(--pr-scale, 1))/1.25 var(--serif);
+  letter-spacing: 0.01em;
   break-after: avoid;
   page-break-after: avoid;
 }
 
-.pr-narrator .pr-cue-only {
-  margin-top: 10pt;
-  font: italic 10pt var(--sans);
-  color: #555;
-  border-top: 1px dashed #bbb;
-  padding-top: 4pt;
+.pr-callout {
+  display: flex;
+  gap: 7pt;
+  align-items: baseline;
+  margin: 6pt 0 9pt;
+  padding: 4pt 8pt;
+  border: 1px solid #000;
+  border-radius: 3pt;
+  background: #f1f1f1;
+  font: 9pt/1.35 var(--sans);
+  break-inside: avoid;
+  page-break-inside: avoid;
+}
+
+.pr-tag {
+  flex: none;
+  padding: 1pt 4pt;
+  border-radius: 2pt;
+  background: #000;
+  color: #fff;
+  font: 700 7pt/1.3 var(--sans);
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+}
+
+.pr-speaker {
+  margin: 8pt 0 3pt;
+  font: 700 9pt var(--sans);
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  break-after: avoid;
+  page-break-after: avoid;
+}
+
+/* Narrator */
+
+.pr-narrator .pr-narr {
+  margin-top: 14pt;
+}
+
+.pr-nh {
+  display: flex;
+  align-items: baseline;
+  gap: 8pt;
+  margin-bottom: 6pt;
+  padding-top: 5pt;
+  border-top: 1px solid #999;
+  font: 600 9pt var(--sans);
+  color: #444;
+  break-after: avoid;
+  page-break-after: avoid;
+}
+
+.pr-nh .pr-num {
+  padding: 0 5pt;
+  font-size: 8.5pt;
+}
+
+.pr-nt {
+  flex: 1;
+}
+
+.pr-slidetag {
+  padding: 0 4pt;
+  border: 1px solid #666;
+  border-radius: 2pt;
+  font: 600 7.5pt var(--sans);
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+}
+
+.pr-narr-empty .pr-nh {
+  border-top-style: dashed;
+  color: #777;
+  margin-bottom: 0;
+}
+
+.pr-narrator .pr-p {
+  font-size: calc(16pt * var(--pr-scale, 1));
+  line-height: 1.6;
+}
+
+.pr-narrator .pr-dir-block {
+  font-size: calc(11pt * var(--pr-scale, 1));
+}
+
+.pr-narrator .pr-callout {
+  font-size: calc(9.5pt * var(--pr-scale, 1));
+}
+
+.pr-narrator .pr-chapter {
+  margin-top: 26pt;
+  font-size: calc(20pt * var(--pr-scale, 1));
+}
+
+/* Full script as a storyboard */
+
+.pr-keep {
+  break-inside: avoid;
+  page-break-inside: avoid;
+}
+
+.pr-grid {
+  display: grid;
+  grid-template-columns: 56mm 1fr;
+  gap: 12pt;
+  align-items: start;
+  margin-top: 6pt;
+}
+
+.pr-side {
+  break-inside: avoid;
+  page-break-inside: avoid;
+}
+
+.pr-grid-one {
+  grid-template-columns: 1fr;
+}
+
+.pr-frame {
+  aspect-ratio: 4 / 3;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  border: 1px solid #888;
+  background: #000;
+}
+
+.pr-frame img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.pr-caption {
+  margin-top: 3pt;
+  font: italic 8.5pt/1.3 var(--sans);
+  color: #333;
+}
+
+.pr-credit {
+  margin-top: 2pt;
+  font: 7.5pt/1.3 var(--sans);
+  color: #666;
+}
+
+.pr-same {
+  padding: 8pt 4pt;
+  border: 1px dashed #bbb;
+  font: italic 8.5pt var(--sans);
+  color: #888;
+  text-align: center;
+}
+
+.pr-notebox {
+  margin-top: 8pt;
+  padding: 2pt 0 2pt 8pt;
+  border-left: 2.5px solid #000;
+  font: 9.5pt/1.4 var(--sans);
+  white-space: pre-wrap;
+  break-inside: avoid;
+  page-break-inside: avoid;
+}
+
+.pr-notebox .pr-label {
+  margin-bottom: 1pt;
+}
+
+.pr-scores {
+  margin-top: 8pt;
+}
+
+.pr-cover-slim {
+  margin-bottom: 8pt;
 }
 
 /* Technician */

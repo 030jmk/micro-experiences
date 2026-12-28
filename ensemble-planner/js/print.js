@@ -1,6 +1,7 @@
 import * as store from './store.js'
 import { $, esc, formatDate, formatDuration } from './ui.js'
 import { cueLabel } from './editor.js'
+import { parseBlocks, parseInstruction, placeCallouts } from './narration.js'
 
 export const LAYOUTS = {
   full: 'Full script',
@@ -9,9 +10,47 @@ export const LAYOUTS = {
   musician: 'Musician run sheet',
 }
 
+export const SIZES = { normal: 1, large: 1.2, xlarge: 1.4 }
+export const PAPERS = { a4: 'A4', letter: 'Letter' }
+
+export const DEFAULT_OPTIONS = {
+  layout: 'full',
+  paper: 'a4',
+  size: 'normal',
+  cover: true,
+  thumbs: true,
+  captions: true,
+  narration: true,
+  music: true,
+  scores: true,
+  notes: true,
+  credits: true,
+}
+
+const OPTIONS_KEY = 'ep-print'
+
+export function loadOptions() {
+  try {
+    return { ...DEFAULT_OPTIONS, ...JSON.parse(localStorage.getItem(OPTIONS_KEY) || '{}') }
+  } catch {
+    return { ...DEFAULT_OPTIONS }
+  }
+}
+
+export function saveOptions(opts) {
+  try {
+    localStorage.setItem(OPTIONS_KEY, JSON.stringify(opts))
+  } catch {
+    /* settings just will not be remembered */
+  }
+}
+
 /* ---------- Small builders ---------- */
 
 const has = (s) => Boolean(s && s.trim())
+
+/** Narration without [chapter headings] and (directions), which are not spoken. */
+const spoken = (text) => text.replace(/\[[^\]]*\]/g, ' ').replace(/\([^)]*\)/g, ' ')
 
 function excerpt(text, words = 24) {
   const w = text.trim().split(/\s+/).filter(Boolean)
@@ -45,23 +84,26 @@ function cueHead(cue) {
   return `<header class="pr-cue-head"><span class="pr-num">Cue ${num(cue)}</span><h2>${esc(cueLabel(cue))}</h2>${dur}</header>`
 }
 
-function cover(p, kind, { notes = false } = {}) {
+function cover(p, kind, o, { notes = false } = {}) {
   const m = p.meta
   const sub = [formatDate(m.date), m.venue.trim()].filter(Boolean).map(esc).join(' · ')
   const performers = m.performers
     .filter((x) => has(x.name) || has(x.role))
     .map((x) => `${esc(x.name.trim())}${has(x.role) ? ` <span style="color:#666">(${esc(x.role.trim())})</span>` : ''}`)
     .join(' · ')
-  return `<header class="pr-cover">
+  const extras = o.cover
+    ? `${sub ? `<div class="pr-sub">${sub}</div>` : ''}
+       ${performers ? `<div class="pr-performers">${performers}</div>` : ''}
+       ${notes && has(m.notes) ? `<div class="pr-notes">${esc(m.notes.trim())}</div>` : ''}`
+    : ''
+  return `<header class="pr-cover${o.cover ? '' : ' pr-cover-slim'}">
     <div class="pr-kind">${esc(LAYOUTS[kind])}</div>
     <h1>${esc(m.title.trim() || 'Untitled performance')}</h1>
-    ${sub ? `<div class="pr-sub">${sub}</div>` : ''}
-    ${performers ? `<div class="pr-performers">${performers}</div>` : ''}
-    ${notes && has(m.notes) ? `<div class="pr-notes">${esc(m.notes.trim())}</div>` : ''}
+    ${extras}
   </header>`
 }
 
-function musicBlock(c, { scores = true } = {}) {
+function musicBlock(c, o) {
   const parts = []
   if (has(c.music.piece) || has(c.music.composer)) {
     parts.push(
@@ -73,101 +115,158 @@ function musicBlock(c, { scores = true } = {}) {
   if (has(c.music.instruction)) parts.push(`<div class="pr-instruction">${esc(c.music.instruction.trim())}</div>`)
   if (c.music.audioId) parts.push(`<div class="pr-meta-line">Playback: ${mediaName(c.music.audioId)}</div>`)
   let html = parts.join('')
-  if (scores && c.music.scoreIds.length) {
-    html += c.music.scoreIds.map((id, i) => img(id, `Score page ${i + 1}`, 'pr-score')).join('')
-  }
+  if (o.scores && c.music.scoreIds.length) html += scorePages(c)
   return html
+}
+
+function scorePages(c) {
+  return c.music.scoreIds.map((id, i) => img(id, `Score page ${i + 1}`, 'pr-score')).join('')
+}
+
+/* ---------- Narration with inline directions, chapters and music callouts ---------- */
+
+function inline(text) {
+  // Escape first; round brackets are untouched by escaping, so they can then be styled safely.
+  return esc(text).replace(/\(([^()]*)\)/g, '<span class="pr-dir">($1)</span>')
+}
+
+function calloutHtml(label, text) {
+  return `<div class="pr-callout"><span class="pr-tag">Music</span><span>${label}${label && text ? ' — ' : ''}${esc(text)}</span></div>`
+}
+
+/**
+ * Builds the narration of one cue.
+ * Returns { chapters, body }: chapter headings that open the cue (printed before its header)
+ * and the rest of the content, with music callouts placed at the phrase they are triggered by.
+ */
+function narrationParts(c, o, state = {}) {
+  const blocks = o.narration && has(c.narration.text) ? parseBlocks(c.narration.text) : []
+  const chapters = []
+  while (blocks[0]?.type === 'heading') chapters.push(blocks.shift().text)
+
+  const showMusic = o.music && (has(c.music.instruction) || has(c.music.piece) || has(c.music.composer))
+  const { top, anchored } = showMusic ? parseInstruction(c.music.instruction) : { top: '', anchored: [] }
+  const { seq, unplaced } = placeCallouts(blocks, anchored)
+
+  const label = [has(c.music.piece) && `<strong>${esc(c.music.piece.trim())}</strong>`, has(c.music.composer) && esc(c.music.composer.trim())]
+    .filter(Boolean)
+    .join(' · ')
+  const topText = [top, ...unplaced.map((u) => u.text)].filter(Boolean).join(' ')
+
+  const html = []
+  let firstCallout = true
+  const callout = (text) => {
+    html.push(calloutHtml(firstCallout ? label : '', text))
+    firstCallout = false
+  }
+  if (showMusic && (topText || label)) callout(topText)
+
+  if (seq.length && has(c.narration.speaker) && c.narration.speaker.trim() !== state.speaker) {
+    html.push(`<div class="pr-speaker">${esc(c.narration.speaker.trim())}</div>`)
+  }
+  if (seq.some((b) => b.type !== 'callout')) state.speaker = c.narration.speaker.trim()
+
+  for (const b of seq) {
+    if (b.type === 'callout') callout(b.text)
+    else if (b.type === 'heading') html.push(`<h3 class="pr-chapter">${esc(b.text)}</h3>`)
+    else if (b.type === 'direction') html.push(`<p class="pr-dir-block">${esc(b.text)}</p>`)
+    else html.push(`<p class="pr-p${b.cont ? ' pr-cont' : ''}">${inline(b.text)}</p>`)
+  }
+  return { chapters: chapters.map((t) => `<h3 class="pr-chapter">${esc(t)}</h3>`).join(''), body: html.join('') }
 }
 
 /* ---------- Layouts ---------- */
 
-function fullScript(p) {
+function fullScript(p, o) {
+  const state = {}
+  let slideSeen = false
   const cues = p.cues
     .map((c) => {
-      const sections = []
-      if (hasSlide(c)) {
-        sections.push(`<div class="pr-section"><div class="pr-label">Slide</div><div class="pr-slide">
-          ${c.slide.mediaId ? img(c.slide.mediaId, `Slide for cue ${c.number}`) : '<div class="pr-missing">No image</div>'}
-          <div class="pr-text">${esc(c.slide.caption.trim())}</div></div></div>`)
+      const ownSlide = hasSlide(c)
+      const frame = o.thumbs && c.slide.mediaId ? `<div class="pr-frame">${img(c.slide.mediaId, `Slide for cue ${c.number}`)}</div>` : ''
+      const caption = o.captions && has(c.slide.caption) ? `<div class="pr-caption">${esc(c.slide.caption.trim())}</div>` : ''
+      const credits = o.credits && has(c.credits) ? `<div class="pr-credit">${esc(c.credits.trim())}</div>` : ''
+      const left = frame || caption || credits ? `${frame}${caption}${credits}` : slideSeen && o.thumbs ? '<div class="pr-same">Slide unchanged</div>' : ''
+      if (ownSlide) slideSeen = true
+
+      const { chapters, body } = narrationParts(c, o, state)
+      const extras = []
+      if (o.music && c.music.audioId) extras.push(`<div class="pr-meta-line">Playback: ${mediaName(c.music.audioId)}</div>`)
+      if (o.notes && has(c.techNotes)) {
+        extras.push(`<div class="pr-notebox"><div class="pr-label">Stage &amp; tech</div>${esc(c.techNotes.trim())}</div>`)
       }
-      if (has(c.narration.text)) {
-        const who = has(c.narration.speaker) ? ` — ${esc(c.narration.speaker.trim())}` : ''
-        sections.push(`<div class="pr-section"><div class="pr-label">Narration${who}</div><div class="pr-text">${esc(c.narration.text.trim())}</div></div>`)
-      }
-      if (hasMusic(c)) {
-        sections.push(`<div class="pr-section" style="break-inside:auto"><div class="pr-label">Music</div>${musicBlock(c)}</div>`)
-      }
-      if (has(c.techNotes)) {
-        sections.push(`<div class="pr-section"><div class="pr-label">Stage &amp; tech</div><div class="pr-tech">${esc(c.techNotes.trim())}</div></div>`)
-      }
-      if (has(c.credits)) {
-        sections.push(`<div class="pr-section pr-meta-line" style="color:#666">Credits: ${esc(c.credits.trim())}</div>`)
-      }
-      return `<article class="pr-cue">${cueHead(c)}${sections.join('') || '<div class="pr-meta-line">(empty cue)</div>'}</article>`
+      const scores = o.music && o.scores && c.music.scoreIds.length ? `<div class="pr-scores">${scorePages(c)}</div>` : ''
+
+      const main = `${body}${extras.join('')}`
+      if (!main && !left && !scores) return `${chapters}<article class="pr-cue pr-sb">${cueHead(c)}<div class="pr-meta-line">(nothing to show for this cue)</div></article>`
+      const words = c.narration.text.trim().split(/\s+/).length
+      return `${chapters}<article class="pr-cue pr-sb${words < 110 ? ' pr-keep' : ''}">${cueHead(c)}
+        <div class="pr-grid${left ? '' : ' pr-grid-one'}">
+          ${left ? `<aside class="pr-side">${left}</aside>` : ''}
+          <div class="pr-main">${main}</div>
+        </div>${scores}</article>`
     })
     .join('')
-  return `<div class="pr-doc">${cover(p, 'full', { notes: true })}${cues || '<p class="pr-empty">This script has no cues yet.</p>'}</div>`
+  return `<div class="pr-doc pr-storyboard">${cover(p, 'full', o, { notes: true })}${cues || '<p class="pr-empty">This script has no cues yet.</p>'}</div>`
 }
 
-function narratorScript(p) {
+function narratorScript(p, o) {
+  const state = {}
   const blocks = p.cues
     .map((c) => {
-      const context = []
-      // A titled cue already says what is on screen; only add slide context when there is no title.
-      if (hasSlide(c) && !has(c.title)) context.push(`Slide${has(c.slide.caption) ? `: ${esc(excerpt(c.slide.caption, 8))}` : ''}`)
-      if (has(c.music.piece)) context.push(`Music: ${esc(c.music.piece.trim())}`)
-      else if (hasMusic(c)) context.push('Music')
-      const title = has(c.title) ? ` · ${esc(c.title.trim())}` : ''
-      const marker = `Cue ${num(c)}${title}${context.length ? ` · ${context.join(' · ')}` : ''}`
-
-      if (!has(c.narration.text)) return `<div class="pr-cue-only">${marker}</div>`
-      return `<div class="pr-narr">
-        <div class="pr-marker">${marker}</div>
-        ${has(c.narration.speaker) ? `<div class="pr-speaker">${esc(c.narration.speaker.trim())}</div>` : ''}
-        <div class="pr-big">${esc(c.narration.text.trim())}</div>
-      </div>`
+      const { chapters, body } = narrationParts(c, { ...o, narration: true }, state)
+      const tag = hasSlide(c) && !/slide/i.test(c.title) ? '<span class="pr-slidetag">Slide</span>' : ''
+      const head = `<header class="pr-nh"><span class="pr-num">Cue ${num(c)}</span><span class="pr-nt">${esc(cueLabel(c))}</span>${tag}</header>`
+      return `${chapters}<section class="pr-narr${has(body) ? '' : ' pr-narr-empty'}">${head}${body}</section>`
     })
     .join('')
   const any = p.cues.some((c) => has(c.narration.text))
-  return `<div class="pr-doc pr-narrator">${cover(p, 'narrator')}${any ? blocks : '<p class="pr-empty">No narration has been written yet.</p>'}</div>`
+  return `<div class="pr-doc pr-narrator">${cover(p, 'narrator', o)}${any ? blocks : '<p class="pr-empty">No narration has been written yet.</p>'}</div>`
 }
 
-function techSheet(p) {
+function techSheet(p, o) {
+  const showSlide = o.thumbs || o.captions
+  const showAudio = o.music
+  const showTrigger = o.music || o.narration
   const rows = p.cues
     .map((c) => {
-      const slide = c.slide.mediaId ? img(c.slide.mediaId, `Slide ${c.number}`) : ''
-      const caption = has(c.slide.caption) ? `<small>${esc(excerpt(c.slide.caption, 12))}</small>` : ''
-      const audio = c.music.audioId ? mediaName(c.music.audioId) : '<small>—</small>'
+      const slide = o.thumbs && c.slide.mediaId ? img(c.slide.mediaId, `Slide ${c.number}`) : ''
+      const caption = o.captions && has(c.slide.caption) ? `<small>${esc(excerpt(c.slide.caption, 12))}</small>` : ''
+      const audio = showAudio ? (c.music.audioId ? mediaName(c.music.audioId) : '<small>—</small>') : ''
       const trigger = []
-      if (has(c.music.instruction)) trigger.push(`<div class="pre">${esc(c.music.instruction.trim())}</div>`)
-      if (has(c.music.piece)) trigger.push(`<small>Music: ${esc(c.music.piece.trim())}</small>`)
-      if (has(c.narration.text)) {
-        trigger.push(`<div><small>Narration${has(c.narration.speaker) ? ` (${esc(c.narration.speaker.trim())})` : ''}: “${esc(excerpt(c.narration.text, 10))}”</small></div>`)
+      if (o.music && has(c.music.instruction)) trigger.push(`<div class="pre">${esc(c.music.instruction.trim())}</div>`)
+      if (o.music && has(c.music.piece)) trigger.push(`<small>Music: ${esc(c.music.piece.trim())}</small>`)
+      if (o.narration && has(c.narration.text)) {
+        trigger.push(`<div><small>Narration${has(c.narration.speaker) ? ` (${esc(c.narration.speaker.trim())})` : ''}: “${esc(excerpt(spoken(c.narration.text), 10))}”</small></div>`)
       }
       const dur = c.durationSec !== null ? `<br><small>${formatDuration(c.durationSec)}</small>` : ''
       return `<tr>
         <td class="c-num">${num(c)}${dur}</td>
-        <td class="c-slide">${slide}${caption}</td>
-        <td>${has(c.title) ? `<strong>${esc(c.title.trim())}</strong><br>` : ''}${audio}</td>
-        <td>${trigger.join('')}</td>
-        <td class="pre">${esc(c.techNotes.trim())}</td>
+        ${showSlide ? `<td class="c-slide">${slide}${caption}</td>` : ''}
+        <td>${has(c.title) ? `<strong>${esc(c.title.trim())}</strong>${showAudio ? '<br>' : ''}` : ''}${audio}</td>
+        ${showTrigger ? `<td>${trigger.join('')}</td>` : ''}
+        ${o.notes ? `<td class="pre">${esc(c.techNotes.trim())}</td>` : ''}
       </tr>`
     })
     .join('')
-  return `<div class="pr-doc">${cover(p, 'tech')}
+  const cols = 2 + (showSlide ? 1 : 0) + (showTrigger ? 1 : 0) + (o.notes ? 1 : 0)
+  return `<div class="pr-doc">${cover(p, 'tech', o)}
     <table class="pr-table">
-      <thead><tr><th>Cue</th><th>Slide</th><th>Cue / audio</th><th>Trigger</th><th>Stage &amp; tech notes</th></tr></thead>
-      <tbody>${rows || '<tr><td colspan="5">No cues yet.</td></tr>'}</tbody>
+      <thead><tr><th>Cue</th>${showSlide ? '<th>Slide</th>' : ''}<th>Cue${showAudio ? ' / audio' : ''}</th>${showTrigger ? '<th>Trigger</th>' : ''}${o.notes ? '<th>Stage &amp; tech notes</th>' : ''}</tr></thead>
+      <tbody>${rows || `<tr><td colspan="${cols}">No cues yet.</td></tr>`}</tbody>
     </table></div>`
 }
 
-function musicianSheet(p) {
+function musicianSheet(p, o) {
   const blocks = p.cues
     .map((c) => {
-      if (hasMusic(c)) return `<article class="pr-cue">${cueHead(c)}<div class="pr-section" style="break-inside:auto">${musicBlock(c)}</div></article>`
-      if (has(c.narration.text)) {
+      if (hasMusic(c)) {
+        const notes = o.notes && has(c.techNotes) ? `<div class="pr-tech" style="margin-top:6pt">${esc(c.techNotes.trim())}</div>` : ''
+        return `<article class="pr-cue">${cueHead(c)}<div class="pr-section" style="break-inside:auto">${musicBlock(c, o)}${notes}</div></article>`
+      }
+      if (o.narration && has(c.narration.text)) {
         const who = has(c.narration.speaker) ? ` (${esc(c.narration.speaker.trim())})` : ''
-        return `<div class="pr-narr-line">Cue ${num(c)} · Narration${who}: “${esc(excerpt(c.narration.text))}”</div>`
+        return `<div class="pr-narr-line">Cue ${num(c)} · Narration${who}: “${esc(excerpt(spoken(c.narration.text)))}”</div>`
       }
       if (hasSlide(c)) {
         return `<div class="pr-narr-line">Cue ${num(c)} · Slide change${has(c.slide.caption) ? `: ${esc(excerpt(c.slide.caption, 12))}` : ''}</div>`
@@ -176,7 +275,7 @@ function musicianSheet(p) {
     })
     .join('')
   const any = p.cues.some(hasMusic)
-  return `<div class="pr-doc pr-musician">${cover(p, 'musician', { notes: true })}${any ? blocks : '<p class="pr-empty">No music cues yet.</p>'}</div>`
+  return `<div class="pr-doc pr-musician">${cover(p, 'musician', o, { notes: true })}${any ? blocks : '<p class="pr-empty">No music cues yet.</p>'}</div>`
 }
 
 const BUILDERS = { full: fullScript, narrator: narratorScript, tech: techSheet, musician: musicianSheet }
@@ -187,10 +286,12 @@ function cssString(s) {
   return `"${String(s).replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/[\r\n]+/g, ' ')}"`
 }
 
-export function renderPrint(kind) {
+export function renderPrint(kind, options = {}) {
+  const o = { ...DEFAULT_OPTIONS, ...options }
   const p = store.getProject()
   const root = $('#print-root')
-  root.innerHTML = BUILDERS[kind](p)
+  root.innerHTML = BUILDERS[kind](p, o)
+  root.style.setProperty('--pr-scale', String(SIZES[o.size] || 1))
 
   const title = p.meta.title.trim() || 'Untitled performance'
   let style = $('#print-page-style')
@@ -201,6 +302,7 @@ export function renderPrint(kind) {
   }
   const box = 'font: 8pt system-ui, -apple-system, sans-serif; color: #555;'
   style.textContent = `@media print { @page {
+    size: ${PAPERS[o.paper] || 'A4'};
     @top-left { content: ${cssString(title)}; ${box} }
     @top-right { content: ${cssString(LAYOUTS[kind])}; ${box} }
     @bottom-center { content: "Page " counter(page) " of " counter(pages); ${box} }
@@ -224,8 +326,8 @@ export async function prepareForPrint(root) {
   await document.fonts.ready
 }
 
-export async function printLayout(kind) {
-  const root = renderPrint(kind)
+export async function printLayout(kind, options = {}) {
+  const root = renderPrint(kind, options)
   await prepareForPrint(root)
 
   const p = store.getProject()

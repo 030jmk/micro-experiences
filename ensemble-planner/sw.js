@@ -1,4 +1,4 @@
-const CACHE = 'ensemble-planner-v2'
+const CACHE = 'ensemble-planner-v3'
 
 const SHELL = [
   './',
@@ -15,6 +15,7 @@ const SHELL = [
   './js/io.js',
   './js/editor.js',
   './js/media.js',
+  './js/narration.js',
   './js/print.js',
   './js/ui.js',
   './vendor/jszip.min.js',
