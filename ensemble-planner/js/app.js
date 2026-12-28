@@ -2,7 +2,7 @@ import * as store from './store.js'
 import * as db from './db.js'
 import { $, $$, toast, confirmDialog, alertDialog, busy, pickFiles, formatDateTime, formatBytes } from './ui.js'
 import { initEditor, STORAGE_WARN_BYTES } from './editor.js'
-import { readProjectFile, normalizeProject, buildEnsemble, buildJson, fileBaseName, downloadBlob, OPEN_ACCEPT } from './io.js'
+import { readProjectFile, normalizeProject, buildEnsemble, buildJson, exportFileName, downloadBlob, OPEN_ACCEPT } from './io.js'
 import { printLayout } from './print.js'
 
 const AUTOSAVE_MS = 500
@@ -162,9 +162,10 @@ async function saveEnsemble() {
   try {
     const p = store.getProject()
     const blob = await buildEnsemble(p, store.allMedia())
-    await downloadBlob(blob, `${fileBaseName(p)}.ensemble`)
+    const name = exportFileName(p, 'ensemble')
+    await downloadBlob(blob, name)
     store.setDirty(false)
-    toast(`Saved ${fileBaseName(p)}.ensemble (${formatBytes(blob.size)})`)
+    toast(`Saved ${name} (${formatBytes(blob.size)})`)
   } catch (err) {
     console.error(err)
     await alertDialog('Could not save', err.message || String(err))
@@ -175,7 +176,7 @@ async function saveEnsemble() {
 
 async function exportJson() {
   const p = store.getProject()
-  await downloadBlob(buildJson(p, store.allMedia()), `${fileBaseName(p)}.json`)
+  await downloadBlob(buildJson(p, store.allMedia()), exportFileName(p, 'json'))
   toast('Script exported as JSON (without media)')
 }
 

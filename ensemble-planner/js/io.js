@@ -1,6 +1,9 @@
 import { FORMAT_VERSION, emptyCue, emptyProject, referencedMediaIds, uid } from './store.js'
 
-export const OPEN_ACCEPT = '.ensemble,.json,.zip,application/zip,application/json'
+// iOS and iPadOS grey out files whose extension they do not know (such as .ensemble),
+// so the file picker must not filter by type there. Contents are checked after picking.
+const isAppleTouch = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)
+export const OPEN_ACCEPT = isAppleTouch ? '*/*' : '.ensemble,.json,.zip,application/zip,application/json'
 
 const EXT_BY_TYPE = {
   'image/jpeg': 'jpg',
@@ -147,6 +150,17 @@ export async function buildEnsemble(project, mediaMap) {
 export function buildJson(project, mediaMap) {
   const script = cleanForExport(project, mediaMap, false)
   return new Blob([JSON.stringify(script, null, 2)], { type: 'application/json' })
+}
+
+/** Local date and time as YYYY-MM-DD_HHmm, used to tell saved versions apart. */
+export function timestamp(date = new Date()) {
+  const p = (n) => String(n).padStart(2, '0')
+  return `${date.getFullYear()}-${p(date.getMonth() + 1)}-${p(date.getDate())}_${p(date.getHours())}${p(date.getMinutes())}`
+}
+
+/** File name for an export, e.g. rivers-a-chamber-evening_2026-12-28_1345.ensemble */
+export function exportFileName(project, ext) {
+  return `${fileBaseName(project)}_${timestamp()}.${ext}`
 }
 
 export function fileBaseName(project) {

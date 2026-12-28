@@ -63,7 +63,8 @@ python3 -m http.server 8080
 ## Notes
 
 - Browser storage is limited. The app warns when a project's media goes over 200 MB. Save an `.ensemble` file regularly.
-- On iOS, open files through **Open a file**, because opening `.ensemble` files directly with the installed app is not supported there.
+- On iOS and iPadOS, open files through **Open a file**, because opening `.ensemble` files directly with the installed app is not supported there. The file picker there is deliberately unfiltered, since iPadOS greys out file types it does not know.
+- Saved files are named `<title>_<YYYY-MM-DD>_<HHmm>.ensemble` (local time), so each save is a separate, sortable version.
 - Bump `CACHE` in `sw.js` when you deploy changes, so installed apps pick them up.
 
 ## Third-party libraries (vendored for offline use)

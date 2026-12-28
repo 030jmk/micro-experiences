@@ -1,4 +1,4 @@
-const CACHE = 'ensemble-planner-v1'
+const CACHE = 'ensemble-planner-v2'
 
 const SHELL = [
   './',
