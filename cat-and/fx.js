@@ -3,32 +3,56 @@ const calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 const wait = (ms) => new Promise((ok) => setTimeout(ok, ms));
 const ico = (id) => `<svg aria-hidden="true"><use href="#${id}"/></svg>`;
 
-/* ---------- dice ---------- */
+/* ---------- dice ----------
+   Each face is placed on its own, with one complete transform per frame. Nested 3D (transform-style: preserve-3d)
+   would be shorter, but Safari can flatten it, and then the dice look like thin cards or disappear. */
 const PIPS = { 1: [5], 2: [1, 9], 3: [1, 5, 9], 4: [1, 3, 7, 9], 5: [1, 3, 5, 7, 9], 6: [1, 3, 4, 6, 7, 9] };
 const TURN = { 1: [0, 0], 2: [-90, 0], 3: [0, -90], 4: [0, 90], 5: [90, 0], 6: [0, 180] }; // rotation that brings a face to the front
-const cube = (cls) => `<div class="die ${cls}"><div class="cube">${[1, 2, 3, 4, 5, 6].map((n) => `<div class="side s${n}">${PIPS[n].map((p) => `<i style="grid-area:${Math.ceil(p / 3)}/${((p - 1) % 3) + 1}"></i>`).join('')}</div>`).join('')}</div></div>`;
+const FACE = { 1: ['', [0, 0, 1]], 2: ['rotateX(90deg)', [0, -1, 0]], 3: ['rotateY(90deg)', [1, 0, 0]], 4: ['rotateY(-90deg)', [-1, 0, 0]], 5: ['rotateX(-90deg)', [0, 1, 0]], 6: ['rotateY(180deg)', [0, 0, -1]] };
+const HALF = 41, EYE = 700, TILT = [-16, -18]; // half a die, viewing distance, resting angle
+const rad = (d) => (d * Math.PI) / 180;
+const rx = ([x, y, z], d) => [x, y * Math.cos(rad(d)) - z * Math.sin(rad(d)), y * Math.sin(rad(d)) + z * Math.cos(rad(d))];
+const ry = ([x, y, z], d) => [x * Math.cos(rad(d)) + z * Math.sin(rad(d)), y, z * Math.cos(rad(d)) - x * Math.sin(rad(d))];
+const die = (cls) => `<div class="die ${cls}">${[1, 2, 3, 4, 5, 6].map((n) => `<div class="side" data-n="${n}">${PIPS[n].map((p) => `<i style="grid-area:${Math.ceil(p / 3)}/${((p - 1) % 3) + 1}"></i>`).join('')}</div>`).join('')}</div>`;
+/** Draws a die turned by a and b degrees, moved to x, y and scaled. Faces pointing away are hidden. */
+function pose(el, a, b, x, y, scale) {
+  for (const s of el.children) {
+    const [turn, normal] = FACE[s.dataset.n];
+    const facing = rx(ry(rx(ry(normal, b), a), TILT[1]), TILT[0])[2];
+    const seen = facing > HALF / EYE;
+    s.style.visibility = seen ? 'visible' : 'hidden';
+    if (!seen) continue;
+    s.style.transform = `translate(${x}px,${y}px) scale(${scale}) perspective(${EYE}px) rotateX(${TILT[0]}deg) rotateY(${TILT[1]}deg) rotateX(${a}deg) rotateY(${b}deg) ${turn} translateZ(${HALF}px)`;
+    s.style.filter = `brightness(${(0.72 + 0.3 * facing).toFixed(3)})`; // faces turned away are darker
+  }
+}
+const out = (t) => 1 - (1 - t) ** 3;
+const mix = (a, b, t) => a + (b - a) * t;
 
 /** Rolls two dice onto the given faces. Resolves when they have landed; a tap skips the wait. */
 export function dice(a, b) {
   const el = document.createElement('div');
   el.className = 'dice-fx';
-  el.innerHTML = `<div class="dice-row">${cube('cream')}${cube('red')}</div><b class="dice-sum" role="status"></b>`;
+  el.innerHTML = `<div class="dice-row">${die('cream')}${die('red')}</div><b class="dice-sum" role="status"></b>`;
   document.body.append(el);
-  const cubes = [...el.querySelectorAll('.cube')], total = el.querySelector('.dice-sum');
+  const both = [...el.querySelectorAll('.die')], total = el.querySelector('.dice-sum');
+  const rest = [a, b].map((n, i) => [TURN[n][0] + 360 * (2 + i), TURN[n][1] + 360 * (2 - i)]);
+  const at = (ms) => both.forEach((d, i) => {
+    const t = Math.min(1, ms / (760 + i * 90)), turn = out(t), up = t < 0.55, k = out(up ? t / 0.55 : (t - 0.55) / 0.45);
+    pose(d, rest[i][0] * turn, rest[i][1] * turn, up ? mix(i ? 130 : -130, 0, k) : 0, up ? mix(240, -34, k) : mix(-34, 0, k), up ? mix(0.6, 1.12, k) : mix(1.12, 1, k));
+  });
   return new Promise((done) => {
     let over = false;
-    const land = () => { total.textContent = a + b; total.classList.add('in'); };
+    const land = () => { at(1e4); total.textContent = a + b; total.classList.add('in'); };
     const end = () => { if (over) return; over = true; el.remove(); done(); };
     el.addEventListener('click', end);
-    const rest = [a, b].map((n, i) => `rotateX(${TURN[n][0] + 360 * (2 + i)}deg) rotateY(${TURN[n][1] + 360 * (2 - i)}deg)`);
-    if (calm()) { cubes.forEach((c, i) => { c.style.transform = rest[i]; }); land(); setTimeout(end, 600); return; }
-    cubes.forEach((c, i) => {
-      c.style.transform = rest[i];
-      c.animate([{ transform: 'rotateX(0deg) rotateY(0deg)' }, { transform: rest[i] }], { duration: 760 + i * 90, easing: 'cubic-bezier(.2,.7,.25,1)' });
-      c.parentElement.animate([{ translate: `${i ? 130 : -130}px 240px`, scale: 0.6 }, { translate: '0 -34px', scale: 1.12, offset: 0.55 }, { translate: '0 0', scale: 1 }], { duration: 760 + i * 90, easing: 'ease-out' });
-    });
-    setTimeout(land, 820);
-    setTimeout(end, 1300);
+    if (calm()) { land(); setTimeout(end, 600); return; }
+    at(0);
+    let start;
+    const frame = (now) => { if (over) return; start ??= now; at(now - start); if (now - start < 860) requestAnimationFrame(frame); };
+    requestAnimationFrame(frame);
+    setTimeout(land, 880);
+    setTimeout(end, 1350);
   });
 }
 

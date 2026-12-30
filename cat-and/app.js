@@ -904,7 +904,7 @@ function menu() {
     backup: () => `<div class="sec"><p class="fine">${{ indexeddb: 'Saved on this phone only (IndexedDB).', localstorage: 'Saved on this phone only (local storage).', memory: 'This browser blocks storage, so games vanish when you close the app.' }[db.kind]} Clearing browser data deletes it.</p>
       <div class="two"><button class="btn ghost" data-s="copy">Copy backup</button><button class="btn ghost" data-s="restore">Restore</button></div>${embedded ? '' : '<button class="btn ghost" data-s="file">Download backup file</button>'}</div>
       ${installSteps()}
-      <p class="mark">cat&amp;</p><p class="fine">Build 6b5794a1a8f8. Unofficial helper for the board game Catan.</p>`,
+      <p class="mark">cat&amp;</p><p class="fine">Build 2868afd30bdb. Unofficial helper for the board game Catan.</p>`,
   };
   popup('', () => `<div class="s-top"><h2>Menu</h2><button class="x" data-s="x" aria-label="Close">×</button></div>
     <div class="chips tabs4">${[['games', 'Games'], ['play', 'Rules'], ['view', 'View'], ['backup', 'Backup']].map(([k, n]) => chip('tab', k, n, tab === k)).join('')}</div>

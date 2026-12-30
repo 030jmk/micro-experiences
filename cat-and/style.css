@@ -233,13 +233,11 @@ input,textarea{-webkit-user-select:text!important;user-select:text!important;-we
 .dialog input.dialog-input{font-size:17px!important;min-height:44px}
 /* fun: dice, dealt cards, winner */
 .dice-fx{position:fixed;inset:0;z-index:14500;display:grid;place-content:center;justify-items:center;gap:30px;background:rgba(4,29,47,.72)}
-.dice-row{display:flex;gap:44px;perspective:700px}
-.die{width:84px;height:84px;transform-style:preserve-3d;transform:rotateX(-16deg) rotateY(-18deg)}
-.cube{width:100%;height:100%;position:relative;transform-style:preserve-3d}
-.side{position:absolute;inset:0;border-radius:13px;display:grid;grid-template:repeat(3,1fr)/repeat(3,1fr);place-items:center;padding:11px;background:#fff3d1;color:#0c2534;box-shadow:inset 0 0 0 2px rgba(12,37,52,.35)}
+.dice-row{display:flex;gap:44px}
+.die{width:84px;height:84px;position:relative}
+.side{position:absolute;inset:0;border-radius:13px;display:grid;grid-template:repeat(3,1fr)/repeat(3,1fr);place-items:center;padding:11px;background:#fff3d1;color:#0c2534;box-shadow:inset 0 0 0 2px rgba(12,37,52,.35);will-change:transform}
 .red .side{background:#c4301f;color:#fff}
 .side i{width:15px;height:15px;border-radius:50%;background:currentColor}
-.s1{transform:translateZ(41px)}.s2{transform:rotateX(90deg) translateZ(41px)}.s3{transform:rotateY(90deg) translateZ(41px)}.s4{transform:rotateY(-90deg) translateZ(41px)}.s5{transform:rotateX(-90deg) translateZ(41px)}.s6{transform:rotateY(180deg) translateZ(41px)}
 .dice-sum{font:700 72px/1 Kreon,serif;color:#fff;min-height:72px;opacity:0}
 .dice-sum.in{opacity:1;animation:bump .4s ease-out}
 .fly{position:fixed;z-index:13000;width:36px;height:48px;border-radius:7px;border:3px solid #fff;background:var(--c);color:var(--on);display:grid;place-items:center;pointer-events:none;transform:translate(-50%,-50%);will-change:transform}
