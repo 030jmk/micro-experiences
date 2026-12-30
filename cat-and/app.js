@@ -31,8 +31,19 @@ function setNames(on) {
 try { setNames(localStorage.getItem(NAMES) === '1'); } catch { /* keeps the classic names */ }
 const Port = () => words.port[0].toUpperCase() + words.port.slice(1);
 
+/** How the screens are laid out. A choice for this phone or iPad, not part of a game. */
+const VIEW = 'catan-companion:view';
+const view = { compact: true, steppers: false, track: true, sites: true };
+try { Object.assign(view, JSON.parse(localStorage.getItem(VIEW) || '{}')); } catch { /* keeps the standard view */ }
+const VIEWS = {
+  compact: ['Short Play screen', 'Dice, building and cards share one panel with tabs, so you hardly scroll. Off: everything on one long page.'],
+  steppers: ['+ and − on every card', 'Correct your hand with one tap. Off: tap a card to correct it, which saves space.'],
+  track: ['Victory point track', 'The row of tiles under your points. Small screens leave it out.'],
+  sites: ['List of what places collect', 'Shown under the board.'],
+};
+
 let games = [], G = null, st = null, log = [];
-const ui = { p: 0, mode: 'look', pick: null, back: false, robberBy: null, peek: false, holder: null, filter: 'all', bumped: [] };
+const ui = { p: 0, mode: 'look', pick: null, back: false, robberBy: null, peek: false, dock: 'roll', preCard: false, holder: null, filter: 'all', bumped: [] };
 const LAST = 'catan-companion:last';
 const lastGame = { get() { try { return localStorage.getItem(LAST); } catch { return null; } }, set(v) { try { localStorage.setItem(LAST, v); } catch { /* optional */ } } };
 
@@ -140,6 +151,7 @@ let peekTimer;
 function cover() { clearTimeout(peekTimer); ui.peek = false; }
 function peek() {
   const show = !ui.peek;
+  if (show && view.compact && !passing()) ui.dock = 'cards'; // that is where they can be played
   cover(); ui.peek = show; render();
   if (show) peekTimer = setTimeout(() => { cover(); render(); }, 15000);
 }
@@ -191,7 +203,7 @@ function resume() {
   G.flow ||= newFlow();
   const f = G.flow, turn = active(), p = f.queue[0] ?? turn.id;
   const go = () => {
-    ui.holder = p; ui.p = p; ui.mode = 'look'; ui.pick = null; cover(); render(); celebrate();
+    ui.holder = p; ui.p = p; ui.preCard = false; ui.mode = 'look'; ui.pick = null; cover(); render(); celebrate();
     if (f.queue.length) return discardSheet(p, () => { f.queue.shift(); save(); resume(); });
     if (f.robber) askRobber(p);
   };
@@ -202,6 +214,7 @@ function resume() {
     fresh && f.prev != null ? st.players[(f.turn - 2 + st.players.length) % st.players.length].name : null);
 }
 function endTurn() {
+  ui.preCard = false;
   const f = G.flow, n = G.events.length;
   Object.assign(f, { ends: { ...f.ends, [active().id]: n }, prev: f.from, from: n, turn: f.turn + 1, step: 'roll', queue: [], robber: false });
   ui.holder = null; cover(); save(); resume();
@@ -326,7 +339,7 @@ function roll(n) {
   if (passing()) {
     const f = G.flow, me = active().id;
     if (f.step !== 'roll' || f.robber) return;
-    f.step = 'trade';
+    f.step = 'trade'; ui.preCard = false;
     if (robs) { f.robber = true; f.queue = st.players.filter((p) => R.sum(p.hand) > 7).map((p) => p.id).sort((a, b) => (b === me) - (a === me)); }
     act({ t: 'roll', n });
     if (robs) resume();
@@ -400,7 +413,7 @@ function setMode(m) {
   ui.mode = m; ui.pick = null;
   render();
   if (m === 'look' && ui.back) return goBack();
-  if (m !== 'look' || activeTab() !== 'tab-play') app.tab.show('#tab-board');
+  if (m !== 'look' || activeTab() !== 'tab-play') showBoard();
 }
 function placePick() {
   const p = ui.p, m = ui.mode, i = ui.pick?.i;
@@ -512,6 +525,21 @@ function buildActs(me) {
   return actB('road', 'Road', 'mode', 'road') + actB('settle', 'Settlement', 'mode', 'settle') + actB('city', 'City', 'mode', 'city') + actB('dev', 'Dev card', 'buydev');
 }
 
+/** One resource in the hand: with + and −, as a button that opens the editor, or plain in a simulation. */
+function handCard(me, r) {
+  const n = me.hand[r], cls = `rcard ${r} ${n ? '' : 'none'} ${ui.bumped.includes(r) ? 'bump' : ''}`, face = `<div class="face">${ico(r)}<strong>${n}</strong><small>${R.RES_NAME[r]}</small></div>`;
+  if (sim()) return `<div class="${cls}">${face}</div>`;
+  if (!view.steppers) return `<button class="${cls}" data-a="fixhand" aria-label="${n} ${R.RES_NAME[r]}, tap to correct">${face}</button>`;
+  return `<div class="${cls}"><button data-a="adj" data-v="${r}" data-n="1" aria-label="Add one ${R.RES_NAME[r]}">+</button>${face}<button data-a="adj" data-v="${r}" data-n="-1" aria-label="Remove one ${R.RES_NAME[r]}" ${n ? '' : 'disabled'}>−</button></div>`;
+}
+function handSheet() {
+  const p = ui.p, me = R.player(st, p), bag = { ...me.hand };
+  const diff = () => clean(Object.fromEntries(R.RES.map((r) => [r, bag[r] - me.hand[r]])));
+  sheet(() => `${top(st.players.length > 1 ? `Correct ${esc(me.name)}'s hand` : 'Correct your hand')}<p class="fine">Match this to the real cards. The change is noted in the log.</p>${picker(bag, 'g', () => 19)}
+    <button class="btn wide" data-s="ok" ${R.sum(clean(Object.fromEntries(Object.entries(diff()).map(([k, v]) => [k, Math.abs(v)])))) ? '' : 'disabled'}>Save hand</button>`,
+  { ...steps(bag, 'g'), ok: (_, c) => { const d = diff(); c.close(); act({ t: 'adj', p, d }); } });
+}
+
 function viewPlay() {
   if (st.phase === 'setup') return viewSetup();
   const p = ui.p, me = R.player(st, p), pts = R.points(st, p), shown = ui.peek ? pts.total : pts.total - pts.vp, cards = R.sum(me.hand);
@@ -523,14 +551,14 @@ function viewPlay() {
   return `<div class="wrap play"><div class="full">${who()}</div>
     <div class="sec">
     <div class="vp"><div class="vp-top"><b>${shown}</b><p>of ${G.target} victory points<br><span class="fine">${from || 'Nothing on the board yet'}</span></p>${me.dev.length ? peekBtn : ''}</div>
-      <div class="track" aria-hidden="true">${Array.from({ length: Math.max(G.target, shown) }, (_, i) => `<i class="${marks[i] ? 'on' : ''}">${marks[i] ? ico(marks[i]) : ''}</i>`).join('')}</div></div>
-    <div class="head" style="margin-top:8px"><h2>Hand</h2><span class="${cards > 7 && !R.calm(st) ? 'warn' : 'fine'}">${cards > 7 && !R.calm(st) ? `${cards} cards, a 7 costs you ${Math.floor(cards / 2)}` : plural(cards, 'card')}</span></div>
-    <div class="hand">${R.RES.map((r) => `<div class="rcard ${r} ${me.hand[r] ? '' : 'none'} ${ui.bumped.includes(r) ? 'bump' : ''}">${sim() ? '' : `<button data-a="adj" data-v="${r}" data-n="1" aria-label="Add one ${R.RES_NAME[r]}">+</button>`}<div class="face">${ico(r)}<strong>${me.hand[r]}</strong><small>${R.RES_NAME[r]}</small></div>${sim() ? '' : `<button data-a="adj" data-v="${r}" data-n="-1" aria-label="Remove one ${R.RES_NAME[r]}" ${me.hand[r] ? '' : 'disabled'}>−</button>`}</div>`).join('')}</div></div>
-    ${passing() ? '' : `<div class="sec"><h2>Build and trade</h2><div class="acts">${buildActs(me)}
+      ${!view.track ? '' : `<div class="track" aria-hidden="true">${Array.from({ length: Math.max(G.target, shown) }, (_, i) => `<i class="${marks[i] ? 'on' : ''}">${marks[i] ? ico(marks[i]) : ''}</i>`).join('')}</div>`}</div>
+    <div class="head" style="margin-top:8px"><h2>Hand</h2><span class="${cards > 7 && !R.calm(st) ? 'warn' : 'fine'}">${cards > 7 && !R.calm(st) ? `${cards} cards, a 7 costs you ${Math.floor(cards / 2)}` : `${plural(cards, 'card')}${sim() || view.steppers ? '' : ', tap to correct'}`}</span></div>
+    <div class="hand">${R.RES.map((r) => handCard(me, r)).join('')}</div></div>
+    ${passing() || view.compact ? '' : `<div class="sec"><h2>Build and trade</h2><div class="acts">${buildActs(me)}
       <button class="act can" data-a="trade">${ico('trade')}<b style="grid-row:1/3">Trade</b></button><button class="act can" data-a="robber">${ico('robber')}<b style="grid-row:1/3">Move robber</b></button></div></div>`}
-    <div class="sec" id="cards"><h2>Special cards</h2>
+    ${view.compact ? '' : `<div class="sec" id="cards"><h2>Special cards</h2>
       ${held.length && !ui.peek ? `<div class="dev"><div><b>${plural(me.dev.length, 'development card')}</b><small>Face down. Show them to check hidden points or play one.</small></div><button class="btn" data-a="peek">Show</button></div>` : held.length ? `<div class="devs">${held.map(([k, l]) => `<div class="dev"><div><b>${R.DEV[k]}${l.length > 1 ? ` × ${l.length}` : ''}</b><small>${k === 'vp' ? 'Only counted while your cards are shown' : cardBlock(l) ? cardBlock(l) : l.every((d) => d.turn === st.rolls.length) ? 'Just bought, playable from your next turn' : 'Ready to play'}</small></div>${k === 'vp' ? '' : `<button class="btn" data-a="playdev" data-v="${k}" ${cardBlock(l) || (passing() && G.flow.robber) ? 'disabled' : ''}>Play</button>`}</div>`).join('')}</div>` : '<p class="fine">No development cards in hand.</p>'}
-      <div class="devs">${award('road', 'Longest road', `${plural(len, 'segment')} in a row, needs 5`)}${award('army', 'Largest army', `${plural(me.knights, 'knight')} played, needs 3`)}</div></div></div>`;
+      <div class="devs">${award('road', 'Longest road', `${plural(len, 'segment')} in a row, needs 5`)}${award('army', 'Largest army', `${plural(me.knights, 'knight')} played, needs 3`)}</div></div>`}</div>`;
 }
 /** Number grid pinned above the tab bar on Play, with the latest entry and its undo. */
 function viewDock() {
@@ -548,25 +576,49 @@ function viewDock() {
   if (passing()) return passDock(last, got, shown);
   return `<div class="dock-in"><div class="last"><div role="status"><p>${esc(last.text)}</p><div class="pays">${got || (last.t === 'roll' && last.n !== 7 ? '<span class="fine">Nobody collected</span>' : '')}</div></div>
       <button class="btn" data-a="undo" aria-label="Undo: ${esc(last.text)}">${ico('undo')}Undo</button></div>
-    <div class="head"><h2>What was rolled?</h2><span class="fine">${many ? `${esc(st.players[st.rolls.length % st.players.length].name)} rolls next` : `Roll ${st.rolls.length + 1}`}</span></div>
-    ${grid}</div>`;
+    ${view.compact ? helperTabs(grid) : `<div class="head"><h2>What was rolled?</h2><span class="fine">${many ? `${esc(st.players[st.rolls.length % st.players.length].name)} rolls next` : `Roll ${st.rolls.length + 1}`}</span></div>
+    ${grid}`}</div>`;
+}
+/** Dice, building and cards as tabs in the dock, for the short Play screen. */
+function helperTabs(grid) {
+  const me = R.player(st, ui.p), next = st.players.length > 1 ? `Dice, ${esc(st.players[st.rolls.length % st.players.length].name)}` : 'Dice';
+  const names = { roll: next, build: 'Build & trade', cards: 'Cards' };
+  const body = {
+    roll: () => grid,
+    build: () => `<div class="acts six">${buildActs(me)}<button class="act can" data-a="trade">${ico('trade')}<b>Trade</b></button><button class="act can" data-a="robber">${ico('robber')}<b>Robber</b></button></div>`,
+    cards: () => cardTab(me),
+  }[ui.dock]();
+  return `<div class="turnbar" style="grid-template-columns:repeat(3,minmax(0,1fr))">${Object.entries(names).map(([k, n]) => `<button data-a="dock" data-v="${k}" ${k === ui.dock ? 'aria-current="true"' : ''}>${n}</button>`).join('')}</div><div class="dock-tab">${body}</div>`;
+}
+/** Development cards and the two award cards, sized for the dock. */
+function cardTab(me) {
+  const held = Object.keys(R.DEV).map((k) => [k, me.dev.filter((d) => d.k === k)]).filter((x) => x[1].length);
+  const dev = !held.length ? '<p class="none-held">No development cards in hand.</p>'
+    : !ui.peek ? `<div class="dev"><div><b>${plural(me.dev.length, 'development card')}</b><small>Face down</small></div><button class="btn" data-a="peek">Show</button></div>`
+      : held.map(([k, l]) => `<div class="dev"><div><b>${R.DEV[k]}${l.length > 1 ? ` × ${l.length}` : ''}</b><small>${k === 'vp' ? 'Counts while shown' : cardBlock(l) || (l.every((d) => d.turn === st.rolls.length) ? 'Just bought' : 'Ready to play')}</small></div>${k === 'vp' ? '' : `<button class="btn" data-a="playdev" data-v="${k}" ${cardBlock(l) || (passing() && G.flow.robber) ? 'disabled' : ''}>Play</button>`}</div>`).join('');
+  const tile = (k, name, text) => {
+    const h = st.award[k] != null ? R.player(st, st.award[k]) : null, inner = `<b>${name}</b><small>${h ? `${dot(h)} ${esc(h.name)}` : 'Nobody'}, you ${text}</small>`;
+    return sim() ? `<div class="aw-t">${inner}</div>` : `<button class="aw-t" data-a="award" data-v="${k}" aria-label="${name}: ${h ? esc(h.name) : 'nobody'}. Change">${inner}</button>`;
+  };
+  return `<div class="held">${dev}</div><div class="two">${tile('road', 'Longest road', `${R.roadLength(st, me.id)} of 5`)}${tile('army', 'Largest army', `${me.knights} of 3`)}</div>`;
 }
 /** The dock while one phone goes round: the current step, then the button to the next one. */
 function passDock(last, got, grid) {
   const f = G.flow, me = R.player(st, ui.p), started = G.events.length > f.from, first = f.ends[me.id] == null && !started, next = following();
-  const names = { roll: 'Roll', trade: 'Trade', build: 'Build', ...(me.dev.length ? { cards: 'Cards' } : {}) };
-  const step = names[f.step] ? f.step : 'build', order = Object.keys(names), at = order.indexOf(step), after = order[at + 1];
+  const names = { roll: 'Roll', trade: 'Trade', build: 'Build', ...(me.dev.length || view.compact ? { cards: 'Cards' } : {}) };
+  const pre = f.step === 'roll' && ui.preCard && me.dev.length > 0; // looking at cards before rolling
+  const step = pre ? 'cards' : names[f.step] ? f.step : 'build', order = Object.keys(names), at = order.indexOf(step), next1 = order[at + 1], after = next1 === 'cards' && !me.dev.length ? null : next1;
   const since = started ? null : sinceLast(me.id);
   const head = started ? `<div role="status"><p>${esc(last.text)}</p><div class="pays">${got || (last.t === 'roll' && last.n !== 7 ? '<span class="fine">Nobody collected</span>' : '')}</div></div>${final() ? '' : `<button class="btn" data-a="undo" aria-label="Undo: ${esc(last.text)}">${ico('undo')}Undo</button>`}`
     : `<div role="status"><p>${first ? 'Your cards so far' : 'Since your last turn'}</p><div class="pays">${pays(since, !first) || '<span class="fine">Your hand did not change</span>'}</div></div>`;
   const pass = `<button class="btn gold wide" data-a="endturn"><span class="dot" style="--c:${colorOf(next)}"></span>End turn, pass to ${esc(next.name)}</button>`;
-  const go = after ? `<button class="btn gold wide" data-a="step" data-v="${after}">Next: ${names[after].toLowerCase()}</button>` : pass;
+  const go = pre ? '<button class="btn gold wide" data-a="cardback">Back to rolling</button>' : after ? `<button class="btn gold wide" data-a="step" data-v="${after}">Next: ${names[after].toLowerCase()}</button>` : pass;
   const cards = Object.keys(R.DEV).filter((k) => k !== 'vp').map((k) => [k, me.dev.filter((d) => d.k === k)]).filter((x) => x[1].length);
   const body = f.robber ? `<p>The robber has to move before you go on.</p><button class="btn gold wide" data-a="mode" data-v="robber">${ico('robber')}Move the robber</button>` : {
     roll: () => `${grid}${me.dev.length && !playedCard() ? '<button class="link" data-a="cardfirst">Play a card before rolling</button>' : ''}`,
     trade: () => `<button class="act can wide" data-a="trade">${ico('trade')}<b style="grid-row:1/3">Trade with the bank or a player</b></button>${go}`,
-    build: () => `<div class="acts">${buildActs(me)}</div>${go}`,
-    cards: () => `${!ui.peek ? '<button class="btn wide" data-a="peek">Show my cards</button>' : cards.length ? `<div class="devs">${cards.map(([k, l]) => `<div class="dev"><div><b>${R.DEV[k]}${l.length > 1 ? ` × ${l.length}` : ''}</b><small>${cardBlock(l) || 'Ready to play'}</small></div><button class="btn" data-a="playdev" data-v="${k}" ${cardBlock(l) ? 'disabled' : ''}>Play</button></div>`).join('')}</div>` : '<p>Only victory points. Nothing to play.</p>'}${go}`,
+    build: () => `<div class="acts ${view.compact ? 'six four' : ''}">${buildActs(me)}</div>${go}`,
+    cards: () => view.compact ? `${cardTab(me)}${go}` : `${!ui.peek ? '<button class="btn wide" data-a="peek">Show my cards</button>' : cards.length ? `<div class="devs">${cards.map(([k, l]) => `<div class="dev"><div><b>${R.DEV[k]}${l.length > 1 ? ` × ${l.length}` : ''}</b><small>${cardBlock(l) || 'Ready to play'}</small></div><button class="btn" data-a="playdev" data-v="${k}" ${cardBlock(l) ? 'disabled' : ''}>Play</button></div>`).join('')}</div>` : '<p>Only victory points. Nothing to play.</p>'}${go}`,
   }[step]();
   return `<div class="dock-in"><div class="last">${head}</div>
     <div class="turnbar" style="grid-template-columns:repeat(${order.length},minmax(0,1fr))">${order.map((k, i) => `<button data-a="step" data-v="${k}" ${k === step ? 'aria-current="step"' : ''} class="${i < at ? 'past' : ''}" ${f.robber || (k === 'roll') !== (f.step === 'roll') ? 'disabled' : ''}>${names[k]}</button>`).join('')}</div>${body}</div>`;
@@ -592,12 +644,13 @@ function viewBoard() {
     const got = R.VERT[ui.pick.i].h.map((h) => st.hexes[h]).filter((x) => x.r !== 'desert').sort((a, b) => R.pips(b.n) - R.pips(a.n));
     return got.length ? `<span class="pays">${got.map((x) => `<span class="pay ${x.r}">On ${x.n}: ${(m === 'city' ? 2 : 1) * R.pay(st, x.n)}${ico(x.r)}</span>`).join('')}</span>` : 'Only desert here.';
   };
+  ui.pin = ui.pick ? `<div class="confirm"><div>${spotInfo()}</div><div class="two"><button class="btn ghost" data-a="unpick">Not here</button><button class="btn gold" data-a="place">${{ road: 'Build road', settle: 'Build settlement', city: 'Build city' }[m]}</button></div></div>` : '';
   return `<div class="wrap">${who()}
     <div class="sec">${boardSVG(st, { mode: m, pick: ui.pick })}
     <div class="seg">${MODES.map(([k, l, i]) => `<button data-a="mode" data-v="${k}" aria-pressed="${m === k}" ${(ready || k === 'look') && allowed(k) ? '' : 'disabled'}>${ico(i)}${l}</button>`).join('')}</div>
-    ${ui.pick ? `<div class="confirm"><div>${spotInfo()}</div><div class="two"><button class="btn ghost" data-a="unpick">Not here</button><button class="btn gold" data-a="place">${{ road: 'Build road', settle: 'Build settlement', city: 'Build city' }[m]}</button></div></div>` : `<div class="hint"><p>${ready ? hint : sim() ? 'Shuffle the island first.' : 'Set the tiles before placing pieces.'}</p>${ready && st.phase === 'setup' && (sim() ? !R.setupTurn(st) : sites.length) ? '<button class="btn gold" data-a="tab" data-v="play">Done</button>' : m === 'look' ? (sim() && !noPieces() ? '' : `<button class="btn ${ready ? 'ghost' : 'gold'}" data-a="edit">${sim() ? 'Shuffle island' : ready ? 'Edit tiles' : 'Set tiles'}</button>`) : `<button class="btn ghost" data-a="${simSetup() ? 'edit' : 'mode'}" data-v="look" ${simSetup() && !noPieces() ? 'hidden' : ''}>${simSetup() ? 'Shuffle again' : 'Cancel'}</button>`}</div>`}</div>
-    <div class="sec"><h2>What ${esc(me.name)}'s places collect</h2>
-      ${sites.length ? `<div class="rows">${sites.map((s) => `<div class="site" style="--c:${colorOf(me)}">${ico(s.t === 'c' ? 'city' : 'settle')}<div class="pays">${R.VERT[s.v].h.map((h) => ({ ...st.hexes[h], h })).filter((x) => x.r && x.r !== 'desert').sort((a, b) => R.pips(b.n) - R.pips(a.n)).map((x) => `<span class="pay ${x.r}">On ${x.n}: ${(s.t === 'c' ? 2 : 1) * R.pay(st, x.n)}${ico(x.r)}${x.h === st.robber ? ' blocked' : ''}</span>`).join('') || '<span class="fine">Only desert or sea</span>'}</div></div>`).join('')}</div>` : '<p class="fine">Settlements and cities appear here with the numbers that pay them.</p>'}</div></div>`;
+    ${`<div class="hint"><p>${ready ? hint : sim() ? 'Shuffle the island first.' : 'Set the tiles before placing pieces.'}</p>${ready && st.phase === 'setup' && (sim() ? !R.setupTurn(st) : sites.length) ? '<button class="btn gold" data-a="tab" data-v="play">Done</button>' : m === 'look' ? (sim() && !noPieces() ? '' : `<button class="btn ${ready ? 'ghost' : 'gold'}" data-a="edit">${sim() ? 'Shuffle island' : ready ? 'Edit tiles' : 'Set tiles'}</button>`) : `<button class="btn ghost" data-a="${simSetup() ? 'edit' : 'mode'}" data-v="look" ${simSetup() && !noPieces() ? 'hidden' : ''}>${simSetup() ? 'Shuffle again' : 'Cancel'}</button>`}</div>`}</div>
+    ${!view.sites || (view.compact && m !== 'look') ? '' : `<div class="sec"><h2>What ${esc(me.name)}'s places collect</h2>
+      ${sites.length ? `<div class="rows">${sites.map((s) => `<div class="site" style="--c:${colorOf(me)}">${ico(s.t === 'c' ? 'city' : 'settle')}<div class="pays">${R.VERT[s.v].h.map((h) => ({ ...st.hexes[h], h })).filter((x) => x.r && x.r !== 'desert').sort((a, b) => R.pips(b.n) - R.pips(a.n)).map((x) => `<span class="pay ${x.r}">On ${x.n}: ${(s.t === 'c' ? 2 : 1) * R.pay(st, x.n)}${ico(x.r)}${x.h === st.robber ? ' blocked' : ''}</span>`).join('') || '<span class="fine">Only desert or sea</span>'}</div></div>`).join('')}</div>` : '<p class="fine">Settlements and cities appear here with the numbers that pay them.</p>'}</div>`}</div>`;
 }
 
 const KIND = { all: () => true, rolls: (l) => ['roll', 'start'].includes(l.t), builds: (l) => ['road', 'settle', 'city', 'dev'].includes(l.t), trades: (l) => l.t === 'trade', cards: (l) => ['knight', 'plenty', 'mono', 'roads', 'steal', 'discard', 'robber'].includes(l.t) };
@@ -634,15 +687,27 @@ function render() {
   $('#dock').innerHTML = st.phase === 'play' ? viewDock() : '';
   placeDock();
   $('#tab-board').innerHTML = viewBoard();
+  $('#pin').innerHTML = ui.pin;
+  placeDock();
   $('#tab-log').innerHTML = viewLog();
   $('#tab-stats').innerHTML = viewStats();
-  if (key) [...document.querySelectorAll('.tab-active [data-a], #dock [data-a]')].find((b) => b.dataset.a === key[0] && b.dataset.v === key[1] && b.dataset.n === key[2])?.focus({ preventScroll: true });
+  if (key) [...document.querySelectorAll('.tab-active [data-a], #dock [data-a], #pin [data-a]')].find((b) => b.dataset.a === key[0] && b.dataset.v === key[1] && b.dataset.n === key[2])?.focus({ preventScroll: true });
 }
 
+/** Wide screens, such as an iPad on its side, keep the board in view next to the other tabs. Same query as in style.css. */
+const wide = matchMedia('(orientation:landscape) and (min-width:1000px) and (min-height:600px)');
+const showBoard = () => { if (!wide.matches) app.tab.show('#tab-board'); };
+function fitWidth() {
+  if (wide.matches && activeTab() === 'tab-board') app.tab.show('#tab-play', false);
+  else if (!wide.matches && G && ui.mode !== 'look') { app.tab.show('#tab-board', false); ui.back = st.phase === 'play'; } // turned upright while placing a piece
+  placeDock();
+}
+wide.addEventListener('change', fitWidth);
 const activeTab = () => $('.tabs > .tab-active').id;
 function placeDock() {
   const page = $('.page'), bar = $('.toolbar'), dock = $('#dock');
   dock.hidden = activeTab() !== 'tab-play' || st?.phase !== 'play';
+  $('#pin').hidden = !ui.pin || !(wide.matches || activeTab() === 'tab-board');
   page.style.setProperty('--bar', `${page.getBoundingClientRect().bottom - bar.getBoundingClientRect().top}px`);
   if (!dock.hidden) page.style.setProperty('--dock', `${dock.offsetHeight}px`);
 }
@@ -650,7 +715,7 @@ addEventListener('resize', placeDock);
 app.on('tabShow', (el) => {
   if (!G || !el.closest('.tabs')) return;
   if (ui.peek) { cover(); render(); }
-  if (el.id !== 'tab-board') { ui.back = false; ui.pick = null; }
+  if (el.id !== 'tab-board') { ui.back = false; if (ui.pick && !wide.matches) { ui.pick = null; render(); } }
   placeDock();
 });
 /** Return to Play once a step that began there is finished. */
@@ -710,12 +775,12 @@ function editBoard() {
       else if (step === 'num' && h.r !== 'desert') h.n = h.n === num ? null : num;
     }),
     edge: go((e) => { if (d.ports[e]) delete d.ports[e]; else d.ports[e] = port; }),
-    ok: (_, c) => { c.close(); act({ t: 'board', hexes: d.hexes, ports: d.ports }); if (st.phase === 'setup') { ui.mode = 'settle'; render(); app.tab.show('#tab-board'); } },
+    ok: (_, c) => { c.close(); act({ t: 'board', hexes: d.hexes, ports: d.ports }); if (st.phase === 'setup') { ui.mode = 'settle'; render(); showBoard(); } },
   });
 }
 
 const tgl = (key, on, title, text, off, v = '') => `<button class="tgl" role="switch" aria-checked="${!!on}" data-s="${key}" data-v="${v}" ${off ? 'disabled' : ''}><span><b>${title}</b><small>${off || text}</small></span><i></i></button>`;
-const toggle = (key, on, off) => tgl(key, on, 'Pass one phone around', 'Goes through each turn step by step and covers the screen before the next player takes over.', off);
+const toggle = (key, on, off) => tgl(key, on, 'Pass one phone around', 'Guides each turn and covers the screen between players.', off);
 /** Helper or Simulation. `why` explains why Simulation cannot be picked right now. */
 const playAs = (on, why) => `<div class="sec"><h3>Use the app as</h3><div class="chips">${chip('as', 'helper', 'Helper', !on)}<button class="chip" data-s="as" data-v="sim" aria-pressed="${!!on}" ${why ? 'disabled' : ''}>Simulation</button></div>
   <p class="fine">${on ? 'The app is the whole game. It shuffles, rolls and deals, and one phone goes round. Hands cannot be edited.' : 'You play with the real board and cards. The app keeps track.'}${why ? ` ${why}` : ''}</p></div>`;
@@ -742,7 +807,8 @@ const SKIP = 'catan-companion:skip-intro';
 const skipIntro = { get(s) { try { return localStorage.getItem(SKIP + (s ? '-sim' : '')) === '1'; } catch { return false; } }, set(v, s) { try { localStorage.setItem(SKIP + (s ? '-sim' : ''), v ? '1' : '0'); } catch { /* optional */ } } };
 /** What new players need to know. With `start` it comes before a new game, without it it is the help page. */
 function intro(pass, many, start, asSim) {
-  let skip = skipIntro.get(asSim);
+  let skip = skipIntro.get(asSim), more = !start;
+  const key = asSim ? [1, 3, 4] : pass ? [0, 2, 4] : [0, 1, 2]; // what matters most comes first, the rest on request
   const points = asSim ? [
     ['hexes', 'You do not need the box', 'The app shuffles the island, rolls the dice and deals the cards.'],
     ['settle', 'Place your starting pieces in turn', 'The board shows who is next. The second settlement pays your starting cards.'],
@@ -754,41 +820,42 @@ function intro(pass, many, start, asSim) {
     ['hexes', 'Copy your real board first', 'Set the tiles, then place the starting pieces. The settlement you place last pays your starting cards.'],
     ['dice', 'Enter every roll at the table', 'Tap the number, whoever rolled it. The app adds the cards, so do not add them by hand as well.'],
     ['trade', 'Enter trades, builds and thefts too', 'The app only knows what you tap. One missed trade makes the hand wrong.'],
-    ['undo', 'Fix mistakes straight away', pass ? 'Undo removes the latest entry, and only within your own turn. Use + and − to correct a hand.' : 'Undo removes the latest entry first. Use + and − to correct a hand.'],
+    ['undo', 'Fix mistakes straight away', pass ? `Undo removes the latest entry, and only within your own turn. ${view.steppers ? 'Use + and −' : 'Tap a card'} to correct a hand.` : `Undo removes the latest entry first. ${view.steppers ? 'Use + and −' : 'Tap a card'} to correct a hand.`],
     pass ? ['robber', 'Hand the phone over at the cover screen', 'End your turn first, then pass it on. If the phone locks mid-turn, it reopens on your cards.']
       : ['robber', many ? 'Hands are open to anyone with the phone' : 'Keep your screen to yourself', `${many ? 'Tapping a name shows that player\'s resources.' : 'Your resources are always visible.'} Development cards stay face down until you tap Show.`],
     ['dev', 'Games live on this phone only', 'Other phones do not see them, and clearing browser data deletes them. Copy a backup from the menu.'],
   ];
   sheet(() => `${top(start ? 'Before you play' : 'How it works', Boolean(start))}
-    ${installSteps()}
-    <ul class="tips">${points.map(([i, h, x]) => `<li>${ico(i)}<div><b>${h}</b><p>${x}</p></div></li>`).join('')}</ul>
-    <p class="fine">Made for the base game with up to four players, without expansions.</p>
+    ${more ? installSteps() : ''}
+    <ul class="tips">${(more ? points : key.map((i) => points[i])).map(([i, h, x]) => `<li>${ico(i)}<div><b>${h}</b><p>${x}</p></div></li>`).join('')}</ul>
+    ${more ? '<p class="fine">Made for the base game with up to four players, without expansions.</p>' : `<button class="btn ghost wide" data-s="more">${installSteps() ? 'Home screen steps and 3 more tips' : '3 more tips'}</button>`}
     ${start ? `<button class="tgl" role="switch" aria-checked="${skip}" data-s="skip"><span><b>Do not show this again</b><small>You can still open it from the menu.</small></span><i></i></button>
     <div class="two tips-go"><button class="btn ghost" data-s="x">Back</button><button class="btn" data-s="ok">Start game</button></div>` : ''}`,
-  { skip: () => { skip = !skip; }, ok: (_, c) => { skipIntro.set(skip, asSim); c.close(); start(); } }, Boolean(start));
+  { more: () => { more = true; }, skip: () => { skip = !skip; }, ok: (_, c) => { skipIntro.set(skip, asSim); c.close(); start(); } }, Boolean(start));
 }
 
 function newGame(first) {
   const people = [{ name: 'Me', color: 'red' }];
-  let target = 10, pass = false, asSim = false;
+  let target = 10, pass = false, asSim = false, more = false;
   const rules = {};
   const free = () => Object.keys(COLORS).filter((c) => !people.some((p) => p.color === c));
   const read = (c) => c.el.querySelectorAll('input[data-i]').forEach((x) => { people[x.dataset.i].name = x.value; });
   const go = (f) => (v, c) => { read(c); f(v, c); c.draw(); };
   popup('', () => `${first ? '<p class="mark">cat&amp;</p>' : ''}<div class="s-top"><h2>New game</h2>${first ? '' : '<button class="x" data-s="x" aria-label="Close">×</button>'}</div>
-    <p>Track only yourself, or add the others in turn order. Everything stays on this phone, so opponents' phones will not see it.</p>
+    <p>Add everyone in turn order, or track only yourself.</p>
     <div class="rows">${people.map((p, i) => `<div class="prow"><button class="sw" data-s="color" data-v="${i}" aria-label="Change colour, now ${p.color}">${dot(p)}</button><input data-i="${i}" id="pl-${i}" value="${esc(p.name)}" maxlength="16" aria-label="Player ${i + 1} name" autocomplete="off">${i ? `<button class="x" data-s="drop" data-v="${i}" aria-label="Remove player">×</button>` : '<span></span>'}</div>`).join('')}</div>
     ${people.length < 4 ? '<button class="btn ghost" data-s="add">Add player</button>' : ''}
-    <div class="s-top"><h3>Points to win</h3><div class="chips"><button class="btn ghost" data-s="t" data-v="-1" aria-label="One less">−</button><strong style="align-self:center;min-width:24px;text-align:center">${target}</strong><button class="btn ghost" data-s="t" data-v="1" aria-label="One more">+</button></div></div>
     ${playAs(asSim, people.length < 2 ? 'Simulation needs at least two players.' : '')}
     ${people.length > 1 && !asSim ? toggle('pass', pass) : ''}
-    <button class="btn ghost" data-s="rules">${rulesLabel(rules)}</button>
+    ${!more ? `<button class="btn ghost" data-s="more">${target} points to win, h${rulesLabel(rules).slice(1)}</button>` : `<div class="s-top"><h3>Points to win</h3><div class="chips"><button class="btn ghost" data-s="t" data-v="-1" aria-label="One less">−</button><strong style="align-self:center;min-width:24px;text-align:center">${target}</strong><button class="btn ghost" data-s="t" data-v="1" aria-label="One more">+</button></div></div>
+    <button class="btn ghost" data-s="rules">${rulesLabel(rules)}</button>`}
     <button class="btn wide" data-s="ok">Create game</button>${first ? '<button class="btn ghost wide" data-s="restore">Restore a backup</button>' : ''}`, {
     color: go((i) => { const k = Object.keys(COLORS), at = k.indexOf(people[i].color); people[i].color = [...k.slice(at + 1), ...k.slice(0, at)].find((x) => free().includes(x)); }),
     add: go(() => { people.push({ name: `Player ${people.length + 1}`, color: free()[0] }); }),
     drop: go((i) => { people.splice(+i, 1); if (people.length < 2) asSim = false; }),
     as: go((v) => { asSim = v === 'sim'; }),
     pass: go(() => { pass = !pass; }),
+    more: go(() => { more = true; }),
     rules: (_, c) => { read(c); rulesSheet(() => rules, (k) => { rules[k] = !rules[k]; }, people.length, () => { if (c.el.isConnected) { read(c); c.draw(); } }); },
     t: go((v) => { target = Math.min(20, Math.max(3, target + +v)); }),
     restore: (_, c) => restoreSheet(() => c.close()),
@@ -825,17 +892,25 @@ function restoreSheet(then) {
 }
 function menu() {
   const backup = () => JSON.stringify({ app: 'cat&', v: 1, games });
-  popup('', () => `<div class="s-top"><h2>Games</h2><button class="x" data-s="x" aria-label="Close">×</button></div>
-    <div>${[...games].sort((a, b) => b.updated - a.updated).map((g) => `<div class="game"><button data-s="open" data-v="${g.id}"><b>${esc(g.name)}${g.id === G.id ? ' (open)' : ''}</b><small>${g.players.map((p) => esc(p.name)).join(', ')}, ${plural(g.events.filter((e) => e.t === 'roll').length, 'roll')}</small></button><button class="x" data-s="del" data-v="${g.id}" aria-label="Delete ${esc(g.name)}">×</button></div>`).join('')}</div>
-    <button class="btn wide" data-s="new">New game</button><div class="two"><button class="btn ghost" data-s="rename">Rename this game</button><button class="btn ghost" data-s="help">How it works</button></div>
-    <div class="sec"><h2>Settings for this game</h2>${playAs(sim(), G.players.length < 2 ? 'Simulation needs at least two players.' : !sim() && st.phase === 'setup' && !noPieces() ? 'To switch to Simulation, undo the pieces on the board first.' : '')}
+  let tab = 'games';
+  const page = {
+    games: () => `<div>${[...games].sort((a, b) => b.updated - a.updated).map((g) => `<div class="game"><button data-s="open" data-v="${g.id}"><b>${esc(g.name)}${g.id === G.id ? ' (open)' : ''}</b><small>${g.players.map((p) => esc(p.name)).join(', ')}, ${plural(g.events.filter((e) => e.t === 'roll').length, 'roll')}</small></button><button class="x" data-s="del" data-v="${g.id}" aria-label="Delete ${esc(g.name)}">×</button></div>`).join('')}</div>
+    <button class="btn wide" data-s="new">New game</button><div class="two"><button class="btn ghost" data-s="rename">Rename this game</button><button class="btn ghost" data-s="help">How it works</button></div>`,
+    play: () => `<div class="sec">${playAs(sim(), G.players.length < 2 ? 'Simulation needs at least two players.' : !sim() && st.phase === 'setup' && !noPieces() ? 'To switch to Simulation, undo the pieces on the board first.' : '')}
       ${toggle('pass', G.pass, G.players.length < 2 ? 'Needs at least two players in the game.' : sim() ? 'Always on in a simulation.' : '')}
-      <button class="btn ghost" data-s="rules">${rulesLabel(st.rules)}</button></div>
-    <div class="sec"><h2>Settings for this phone</h2>${tgl('names', words.on, 'New resource names', 'Wood, Wheat and Ports, as in the 2025 edition, in place of Lumber, Grain and Harbours.')}</div>
-    <div class="sec"><h2>Backup</h2><p class="fine">${{ indexeddb: 'Saved on this phone only (IndexedDB).', localstorage: 'Saved on this phone only (local storage).', memory: 'This browser blocks storage, so games vanish when you close the app.' }[db.kind]} Clearing browser data deletes it.</p>
+      <button class="btn ghost" data-s="rules">${rulesLabel(st.rules)}</button></div>`,
+    view: () => `<p class="fine">For this device only. Changes show straight away.</p>${Object.entries(VIEWS).map(([k, [name, text]]) => tgl('view', view[k], name, text, '', k)).join('')}
+      ${tgl('names', words.on, 'New resource names', 'Wood, Wheat and Ports, as in the 2025 edition, in place of Lumber, Grain and Harbours.')}`,
+    backup: () => `<div class="sec"><p class="fine">${{ indexeddb: 'Saved on this phone only (IndexedDB).', localstorage: 'Saved on this phone only (local storage).', memory: 'This browser blocks storage, so games vanish when you close the app.' }[db.kind]} Clearing browser data deletes it.</p>
       <div class="two"><button class="btn ghost" data-s="copy">Copy backup</button><button class="btn ghost" data-s="restore">Restore</button></div>${embedded ? '' : '<button class="btn ghost" data-s="file">Download backup file</button>'}</div>
-    ${installSteps()}
-    <p class="mark">cat&amp;</p><p class="fine">Build 32bb3e3e1008. Unofficial helper for the board game Catan.</p>`, {
+      ${installSteps()}
+      <p class="mark">cat&amp;</p><p class="fine">Build 6b5794a1a8f8. Unofficial helper for the board game Catan.</p>`,
+  };
+  popup('', () => `<div class="s-top"><h2>Menu</h2><button class="x" data-s="x" aria-label="Close">×</button></div>
+    <div class="chips tabs4">${[['games', 'Games'], ['play', 'Rules'], ['view', 'View'], ['backup', 'Backup']].map(([k, n]) => chip('tab', k, n, tab === k)).join('')}</div>
+    ${page[tab]()}`, {
+    tab: (v, c) => { tab = v; c.draw(); },
+    view: (k, c) => { view[k] = !view[k]; try { localStorage.setItem(VIEW, JSON.stringify(view)); } catch { /* this visit only */ } render(); c.draw(); },
     open: (id, c) => { const g = games.find((x) => x.id === id); ui.p = 0; ui.mode = 'look'; load(g); render(); if (passing()) resume(); else hideCover(); c.close(); },
     closed: () => { if (passing() && ui.holder == null && G.flow) resume(); },
     help: () => intro(G.pass && G.players.length > 1, G.players.length > 1, null, sim()),
@@ -863,7 +938,10 @@ const on = {
   menu, undo, trade: tradeSheet, edit: editBoard, award: awardSheet,
   peek, place: placePick, endturn: endTurn,
   step: (v) => { G.flow.step = v; cover(); save(); render(); },
-  cardfirst: () => { if (!ui.peek) peek(); $('#cards')?.scrollIntoView({ block: 'start' }); },
+  dock: (v) => { ui.dock = v; cover(); render(); },
+  fixhand: handSheet,
+  cardback: () => { ui.preCard = false; cover(); render(); },
+  cardfirst: () => { if (view.compact) { ui.preCard = true; if (!ui.peek) peek(); return; } if (!ui.peek) peek(); $('#cards')?.scrollIntoView({ block: 'start' }); },
   unpick: () => { ui.pick = null; render(); },
   who: (v) => { if (simSetup()) return; ui.p = +v; ui.pick = null; cover(); if (ui.mode !== 'robber' && st.phase === 'play') ui.mode = 'look'; render(); },
   tab: (v) => { ui.mode = 'look'; render(); app.tab.show(`#tab-${v}`); },
@@ -876,7 +954,7 @@ const on = {
     try { await fx.dice(a, b); } finally { ui.rolling = false; }
     roll(a + b);
   },
-  mode: (v) => (simSetup() ? app.tab.show('#tab-board') : v === 'robber' ? askRobber(passing() ? active().id : null) : setMode(v)),
+  mode: (v) => (simSetup() ? showBoard() : v === 'robber' ? askRobber(passing() ? active().id : null) : setMode(v)),
   robber: () => askRobber(ui.p),
   buydev: buyDev,
   playdev: (k) => playDev(k),
