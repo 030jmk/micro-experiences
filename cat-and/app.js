@@ -33,8 +33,10 @@ const Port = () => words.port[0].toUpperCase() + words.port.slice(1);
 
 /** How the screens are laid out. A choice for this phone or iPad, not part of a game. */
 const VIEW = 'catan-companion:view';
-const view = { compact: true, steppers: false, track: true, sites: true };
+const view = { compact: true, steppers: false, track: true, sites: true, motion: null };
 try { Object.assign(view, JSON.parse(localStorage.getItem(VIEW) || '{}')); } catch { /* keeps the standard view */ }
+fx.motion(view.motion);
+const motionText = () => (view.motion != null ? 'Rolling dice, flying cards and falling tiles.' : fx.reduced() ? 'Off because Reduce Motion is on for this device. Switch on to see rolling dice and flying cards anyway.' : 'Rolling dice, flying cards and falling tiles. Follows the Reduce Motion setting of this device until you change it.');
 const VIEWS = {
   compact: ['Short Play screen', 'Dice, building and cards share one panel with tabs, so you hardly scroll. Off: everything on one long page.'],
   steppers: ['+ and − on every card', 'Correct your hand with one tap. Off: tap a card to correct it, which saves space.'],
@@ -899,17 +901,18 @@ function menu() {
     play: () => `<div class="sec">${playAs(sim(), G.players.length < 2 ? 'Simulation needs at least two players.' : !sim() && st.phase === 'setup' && !noPieces() ? 'To switch to Simulation, undo the pieces on the board first.' : '')}
       ${toggle('pass', G.pass, G.players.length < 2 ? 'Needs at least two players in the game.' : sim() ? 'Always on in a simulation.' : '')}
       <button class="btn ghost" data-s="rules">${rulesLabel(st.rules)}</button></div>`,
-    view: () => `<p class="fine">For this device only. Changes show straight away.</p>${Object.entries(VIEWS).map(([k, [name, text]]) => tgl('view', view[k], name, text, '', k)).join('')}
+    view: () => `<p class="fine">For this device only. Changes show straight away.</p>${tgl('motion', !fx.calm(), 'Animations', motionText())}${Object.entries(VIEWS).map(([k, [name, text]]) => tgl('view', view[k], name, text, '', k)).join('')}
       ${tgl('names', words.on, 'New resource names', 'Wood, Wheat and Ports, as in the 2025 edition, in place of Lumber, Grain and Harbours.')}`,
     backup: () => `<div class="sec"><p class="fine">${{ indexeddb: 'Saved on this phone only (IndexedDB).', localstorage: 'Saved on this phone only (local storage).', memory: 'This browser blocks storage, so games vanish when you close the app.' }[db.kind]} Clearing browser data deletes it.</p>
       <div class="two"><button class="btn ghost" data-s="copy">Copy backup</button><button class="btn ghost" data-s="restore">Restore</button></div>${embedded ? '' : '<button class="btn ghost" data-s="file">Download backup file</button>'}</div>
       ${installSteps()}
-      <p class="mark">cat&amp;</p><p class="fine">Build 2868afd30bdb. Unofficial helper for the board game Catan.</p>`,
+      <p class="mark">cat&amp;</p><p class="fine">Build c58f223a9517. Unofficial helper for the board game Catan.</p>`,
   };
   popup('', () => `<div class="s-top"><h2>Menu</h2><button class="x" data-s="x" aria-label="Close">×</button></div>
     <div class="chips tabs4">${[['games', 'Games'], ['play', 'Rules'], ['view', 'View'], ['backup', 'Backup']].map(([k, n]) => chip('tab', k, n, tab === k)).join('')}</div>
     ${page[tab]()}`, {
     tab: (v, c) => { tab = v; c.draw(); },
+    motion: (_, c) => { view.motion = fx.calm(); fx.motion(view.motion); try { localStorage.setItem(VIEW, JSON.stringify(view)); } catch { /* this visit only */ } c.draw(); },
     view: (k, c) => { view[k] = !view[k]; try { localStorage.setItem(VIEW, JSON.stringify(view)); } catch { /* this visit only */ } render(); c.draw(); },
     open: (id, c) => { const g = games.find((x) => x.id === id); ui.p = 0; ui.mode = 'look'; load(g); render(); if (passing()) resume(); else hideCover(); c.close(); },
     closed: () => { if (passing() && ui.holder == null && G.flow) resume(); },

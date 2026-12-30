@@ -1,5 +1,11 @@
 // Everything that moves for fun: rolling dice, dealt cards, the winner screen. No game logic.
-const calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+const system = matchMedia('(prefers-reduced-motion: reduce)');
+let choice = null; // true or false once the player has picked, null follows the phone's Reduce Motion setting
+export const reduced = () => system.matches;
+export const calm = () => (choice == null ? system.matches : !choice);
+/** Sets the player's choice. The class switches the style sheet's own animations off as well. */
+export function motion(on) { choice = on ?? null; document.documentElement.classList.toggle('calm', calm()); }
+system.addEventListener('change', () => motion(choice));
 const wait = (ms) => new Promise((ok) => setTimeout(ok, ms));
 const ico = (id) => `<svg aria-hidden="true"><use href="#${id}"/></svg>`;
 
@@ -46,7 +52,7 @@ export function dice(a, b) {
     const land = () => { at(1e4); total.textContent = a + b; total.classList.add('in'); };
     const end = () => { if (over) return; over = true; el.remove(); done(); };
     el.addEventListener('click', end);
-    if (calm()) { land(); setTimeout(end, 600); return; }
+    if (calm()) { land(); el.animate([{ opacity: 0 }, { opacity: 1 }], 180); setTimeout(end, 1000); return; } // a soft fade, long enough to read
     at(0);
     let start;
     const frame = (now) => { if (over) return; start ??= now; at(now - start); if (now - start < 860) requestAnimationFrame(frame); };
