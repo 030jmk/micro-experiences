@@ -1,0 +1,86 @@
+// Everything that moves for fun: rolling dice, dealt cards, the winner screen. No game logic.
+const calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+const wait = (ms) => new Promise((ok) => setTimeout(ok, ms));
+const ico = (id) => `<svg aria-hidden="true"><use href="#${id}"/></svg>`;
+
+/* ---------- dice ---------- */
+const PIPS = { 1: [5], 2: [1, 9], 3: [1, 5, 9], 4: [1, 3, 7, 9], 5: [1, 3, 5, 7, 9], 6: [1, 3, 4, 6, 7, 9] };
+const TURN = { 1: [0, 0], 2: [-90, 0], 3: [0, -90], 4: [0, 90], 5: [90, 0], 6: [0, 180] }; // rotation that brings a face to the front
+const cube = (cls) => `<div class="die ${cls}"><div class="cube">${[1, 2, 3, 4, 5, 6].map((n) => `<div class="side s${n}">${PIPS[n].map((p) => `<i style="grid-area:${Math.ceil(p / 3)}/${((p - 1) % 3) + 1}"></i>`).join('')}</div>`).join('')}</div></div>`;
+
+/** Rolls two dice onto the given faces. Resolves when they have landed; a tap skips the wait. */
+export function dice(a, b) {
+  const el = document.createElement('div');
+  el.className = 'dice-fx';
+  el.innerHTML = `<div class="dice-row">${cube('cream')}${cube('red')}</div><b class="dice-sum" role="status"></b>`;
+  document.body.append(el);
+  const cubes = [...el.querySelectorAll('.cube')], total = el.querySelector('.dice-sum');
+  return new Promise((done) => {
+    let over = false;
+    const land = () => { total.textContent = a + b; total.classList.add('in'); };
+    const end = () => { if (over) return; over = true; el.remove(); done(); };
+    el.addEventListener('click', end);
+    const rest = [a, b].map((n, i) => `rotateX(${TURN[n][0] + 360 * (2 + i)}deg) rotateY(${TURN[n][1] + 360 * (2 - i)}deg)`);
+    if (calm()) { cubes.forEach((c, i) => { c.style.transform = rest[i]; }); land(); setTimeout(end, 600); return; }
+    cubes.forEach((c, i) => {
+      c.style.transform = rest[i];
+      c.animate([{ transform: 'rotateX(0deg) rotateY(0deg)' }, { transform: rest[i] }], { duration: 760 + i * 90, easing: 'cubic-bezier(.2,.7,.25,1)' });
+      c.parentElement.animate([{ translate: `${i ? 130 : -130}px 240px`, scale: 0.6 }, { translate: '0 -34px', scale: 1.12, offset: 0.55 }, { translate: '0 0', scale: 1 }], { duration: 760 + i * 90, easing: 'ease-out' });
+    });
+    setTimeout(land, 820);
+    setTimeout(end, 1300);
+  });
+}
+
+/* ---------- cards ---------- */
+/** Deals small cards from a point to each target. moves: [{ res, to: element, onLand }] */
+export function deal(from, moves) {
+  if (calm() || !moves.length) { moves.forEach((m) => m.onLand?.()); return; }
+  const gap = Math.min(90, 500 / moves.length); // however many cards, all are out within half a second
+  moves.forEach(async (m, i) => {
+    await wait(i * gap);
+    const t = m.to.isConnected ? m.to.getBoundingClientRect() : null;
+    if (!t?.width) return m.onLand?.();
+    const c = document.createElement('div');
+    c.className = `fly ${m.res}`;
+    c.innerHTML = ico(m.res);
+    document.body.append(c);
+    const x = t.left + t.width / 2 - from.x, y = t.top + t.height / 2 - from.y, lean = (i % 2 ? 1 : -1) * 14;
+    c.style.left = `${from.x}px`; c.style.top = `${from.y}px`;
+    await c.animate([
+      { transform: 'translate(-50%,-50%) scale(.4)', opacity: 0 },
+      { transform: `translate(calc(-50% + ${x * 0.4}px), calc(-50% + ${y * 0.4 - 46}px)) scale(1.15) rotate(${lean}deg)`, opacity: 1, offset: 0.45 },
+      { transform: `translate(calc(-50% + ${x}px), calc(-50% + ${y}px)) scale(.75)`, opacity: 1 },
+    ], { duration: 460, easing: 'ease-in-out' }).finished.catch(() => {});
+    c.remove();
+    m.onLand?.();
+  });
+}
+
+/* ---------- winner ---------- */
+const cat = (color) => `<svg class="win-cat" viewBox="120 70 272 300" aria-hidden="true"><g stroke="#0c2534" stroke-width="11" stroke-linejoin="round">
+  <path d="M178 226H334V338H178z" fill="#fff"/><g fill="${color}"><path d="M172 226 178 142 236 190zM340 226 334 142 276 190z"/><path d="M256 170 360 240H152z"/></g>
+  <path d="M216 168 208 104 236 128 256 92 276 128 304 104 296 168z" fill="#ffcf4d"/></g>
+  <g fill="none" stroke="#0c2534" stroke-width="9" stroke-linecap="round"><path d="M204 280q14-18 28 0M280 280q14-18 28 0M242 316q7 9 14 0 7 9 14 0"/><path d="M190 300 150 292M190 312 152 318M322 300 362 292M322 312 360 318" stroke="#fff" stroke-width="6"/></g>
+  <path d="M245 298h22l-11 12z" fill="#b9441f" stroke="#b9441f" stroke-width="5" stroke-linejoin="round"/></svg>`;
+
+/** Full-screen celebration. `html` is ready-escaped content; buttons carry data-w and are passed to `on`. */
+export function winner(color, html, on) {
+  const el = document.getElementById('win');
+  el.innerHTML = `<div class="win-in">${cat(color)}${html}</div>`;
+  el.hidden = false; el.scrollTop = 0;
+  el.onclick = (e) => { const b = e.target.closest('[data-w]'); if (b) { el.hidden = true; el.innerHTML = ''; on(b.dataset.w); } };
+  el.querySelector('[data-w]')?.focus({ preventScroll: true });
+  if (calm()) return;
+  el.querySelector('.win-cat').animate([{ transform: 'translateY(60%) scale(.3)', opacity: 0 }, { transform: 'translateY(-6%) scale(1.08)', opacity: 1, offset: 0.6 }, { transform: 'none' }], { duration: 650, easing: 'ease-out' });
+  const kinds = ['wood', 'brick', 'sheep', 'wheat', 'ore'], h = innerHeight;
+  for (let i = 0; i < 44; i++) {
+    const p = document.createElement('i');
+    p.className = `bit ${kinds[i % 5]}`;
+    p.style.left = `${Math.random() * 100}%`;
+    p.style.width = `${12 + Math.random() * 14}px`;
+    el.append(p);
+    p.animate([{ transform: 'translateY(-40px) rotate(0deg)' }, { transform: `translate(${(Math.random() - 0.5) * 120}px, ${h + 60}px) rotate(${(Math.random() - 0.5) * 900}deg)` }],
+      { duration: 2200 + Math.random() * 2000, delay: Math.random() * 1200, easing: 'cubic-bezier(.3,.2,.6,1)', fill: 'backwards' }).finished.then(() => p.remove(), () => {});
+  }
+}

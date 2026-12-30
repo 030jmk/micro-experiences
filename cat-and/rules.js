@@ -12,6 +12,11 @@ export const COST = {
   dev: { sheep: 1, wheat: 1, ore: 1 },
 };
 export const DEV = { knight: 'Knight', vp: 'Victory point', roads: 'Road building', plenty: 'Year of plenty', mono: 'Monopoly', unknown: 'Face-down card' };
+export const DECK = { knight: 14, vp: 5, roads: 2, plenty: 2, mono: 2 }; // 25 cards
+/** Cards still in the draw pile, as far as they are known. */
+export const deck = (st) => Object.fromEntries(Object.entries(DECK).map(([k, n]) => [k, Math.max(0, n - (st.used[k] || 0) - st.players.reduce((a, p) => a + p.dev.filter((d) => d.k === k).length, 0))]));
+export const deckSize = (st) => Math.max(0, 25 - st.bought);
+export const bank = (st, r) => 19 - st.players.reduce((a, p) => a + p.hand[r], 0);
 export const LIMIT = { road: 15, settle: 5, city: 4 };
 export const pips = (n) => (n ? 6 - Math.abs(7 - n) : 0);
 
@@ -100,11 +105,32 @@ export const buildings = (st, p) => Object.entries(st.b).filter(([, b]) => b.p =
 export const roadCount = (st, p) => Object.values(st.roads).filter((x) => x === p).length;
 export const legalSettle = (st) => VERT.map((_, i) => i).filter((v) => !st.b[v] && neighbours(v).every((n) => !st.b[n]));
 
+/* ---------- house rules: all off unless a game switches them on ---------- */
+export const HOUSE = {
+  grace: ['Calm start', (n) => `A 7 does nothing in the first ${2 * (n > 1 ? n : 4)} rolls, about two rounds.`],
+  shield: ['Protect low scorers', () => 'The robber cannot move next to a player with 2 points or fewer.'],
+  edge: ['2 and 12 pay double', () => 'Every place on a 2 or 12 collects twice as many cards.'],
+};
+export const graceRolls = (st) => (st.rules.grace ? 2 * (st.players.length > 1 ? st.players.length : 4) : 0);
+/** True if the next roll would be a 7 without any effect. */
+export const calm = (st) => st.rolls.length < graceRolls(st);
+export const pay = (st, n) => (st.rules.edge && (n === 2 || n === 12) ? 2 : 1);
+
+/** Whose turn it is to place a starting piece: once round, then back again. Null when all are placed. */
+export function setupTurn(st) {
+  const n = st.players.length, homes = Object.keys(st.b).length, roads = Object.keys(st.roads).length;
+  const order = [...st.players, ...[...st.players].reverse()].map((p) => p.id);
+  if (roads < homes) return { p: order[homes - 1], mode: 'road' };
+  return homes < 2 * n ? { p: order[homes], mode: 'settle' } : null;
+}
+/** Free corners that touch one of the player's roads. */
+export const linkedSettle = (st, p) => legalSettle(st).filter((v) => VERT[v].e.some((e) => st.roads[e] === p));
+
 export function income(st, p, n, ignoreRobber = false) {
   const out = {};
   for (const { v, t } of buildings(st, p)) for (const h of VERT[v].h) {
     const x = st.hexes[h];
-    if (x.n === n && x.r && x.r !== 'desert' && (ignoreRobber || h !== st.robber)) out[x.r] = (out[x.r] || 0) + (t === 'c' ? 2 : 1);
+    if (x.n === n && x.r && x.r !== 'desert' && (ignoreRobber || h !== st.robber)) out[x.r] = (out[x.r] || 0) + (t === 'c' ? 2 : 1) * pay(st, n);
   }
   return out;
 }
@@ -149,7 +175,7 @@ export function points(st, p) {
 function initial(setup) {
   return {
     players: setup.players.map((p) => ({ ...p, hand: Object.fromEntries(RES.map((r) => [r, 0])), dev: [], knights: 0, free: 0, last: null })),
-    ...emptyBoard(), robber: null, b: {}, roads: {}, phase: 'setup', rolls: [],
+    rules: { ...setup.rules }, used: {}, bought: 0, ...emptyBoard(), robber: null, b: {}, roads: {}, phase: 'setup', rolls: [],
     award: { road: null, army: null }, mode: { road: 'auto', army: 'auto' },
     gained: Object.fromEntries(setup.players.map((p) => [p.id, Object.fromEntries(RES.map((r) => [r, 0]))])),
     blocked: Object.fromEntries(setup.players.map((p) => [p.id, 0])),
@@ -178,6 +204,7 @@ function apply(st, ev) {
     if (Object.keys(real).length) delta.push([p, real]);
   };
   const dropCard = (k) => {
+    st.used[k] = (st.used[k] || 0) + 1;
     let i = me.dev.findIndex((d) => d.k === k);
     if (i < 0) i = me.dev.findIndex((d) => d.k === 'unknown');
     if (i >= 0) me.dev.splice(i, 1);
@@ -217,7 +244,7 @@ function apply(st, ev) {
       st.rolls.push(ev.n);
       const who = roller(st);
       text = `${st.players.length > 1 ? who.name + ' rolled' : 'Rolled'} ${ev.n}`;
-      if (ev.n === 7) { text += ', robber moves'; break; }
+      if (ev.n === 7) { text += st.rolls.length <= graceRolls(st) ? ', calm start, nothing happens' : ', robber moves'; break; }
       const want = st.players.map((p) => [p.id, income(st, p.id, ev.n)]);
       for (const p of st.players) st.blocked[p.id] += sum(income(st, p.id, ev.n, true)) - sum(income(st, p.id, ev.n));
       const short = [];
@@ -248,7 +275,7 @@ function apply(st, ev) {
       if (ev.w !== 'bank' && ev.w !== 'other') { give(ev.w, neg(ev.get)); give(ev.w, ev.give); }
       text = `traded with ${ev.w === 'bank' ? 'the bank' : ev.w === 'other' ? 'another player' : player(st, ev.w).name}`;
       break;
-    case 'dev': me.dev.push({ k: ev.k, turn: st.rolls.length }); give(ev.p, neg(COST.dev)); text = 'bought a development card'; break;
+    case 'dev': st.bought++; me.dev.push({ k: ev.k, turn: st.rolls.length }); give(ev.p, neg(COST.dev)); text = 'bought a development card'; break;
     case 'knight': dropCard('knight'); me.knights++; text = 'played a knight'; break;
     case 'roads': dropCard('roads'); me.free += 2; text = 'played road building'; break;
     case 'plenty': dropCard('plenty'); give(ev.p, ev.get); text = 'played year of plenty'; break;
@@ -260,6 +287,7 @@ function apply(st, ev) {
       text = `played monopoly on ${RES_NAME[ev.r].toLowerCase()}`;
       break;
     }
+    case 'rules': st.rules[ev.k] = ev.v; text = `House rule ${ev.v ? 'on' : 'off'}: ${HOUSE[ev.k][0].toLowerCase()}`; break;
     case 'adj': give(ev.p, ev.d); text = 'hand corrected'; break;
     case 'award': st.mode[ev.a] = ev.v; text = `${ev.a === 'road' ? 'Longest road' : 'Largest army'} set to ${ev.v === 'auto' ? 'automatic' : ev.v === 'none' ? 'nobody here' : player(st, ev.v).name}`; break;
   }

@@ -1,5 +1,6 @@
 import * as R from './rules.js';
 import * as db from './db.js';
+import * as fx from './fx.js';
 
 /* ---------- basics ---------- */
 const $ = (s, el = document) => el.querySelector(s);
@@ -19,6 +20,16 @@ const app = new Framework7({ el: '#app', name: 'cat&', theme: 'ios', darkMode: i
 const syncTheme = () => app.setDarkMode(isDark());
 dark.addEventListener('change', syncTheme);
 new MutationObserver(syncTheme).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+
+/** Resource names from the 2025 edition. A choice for this phone, not part of a game. */
+const NAMES = 'catan-companion:new-names';
+const words = { on: false, port: 'harbour' };
+function setNames(on) {
+  words.on = on; words.port = on ? 'port' : 'harbour';
+  Object.assign(R.RES_NAME, on ? { wood: 'Wood', wheat: 'Wheat' } : { wood: 'Lumber', wheat: 'Grain' });
+}
+try { setNames(localStorage.getItem(NAMES) === '1'); } catch { /* keeps the classic names */ }
+const Port = () => words.port[0].toUpperCase() + words.port.slice(1);
 
 let games = [], G = null, st = null, log = [];
 const ui = { p: 0, mode: 'look', pick: null, back: false, robberBy: null, peek: false, holder: null, filter: 'all', bumped: [] };
@@ -47,7 +58,7 @@ function load(game) {
 /** Every change to a game goes through here. */
 function act(ev) {
   const before = R.player(st, ui.p).hand;
-  const was = winner()?.id;
+  const from = dealFrom(ev);
   const ts = Date.now(), tail = G.events.at(-1);
   if (ev.t === 'adj' && tail?.t === 'adj' && tail.p === ev.p && ts - tail.ts < 8000) { // quick taps become one entry
     for (const r in ev.d) tail.d[r] = (tail.d[r] || 0) + ev.d[r];
@@ -58,14 +69,54 @@ function act(ev) {
   ({ st, log } = R.replay(G));
   if (passing() && (!G.flow || ev.t === 'start')) G.flow = newFlow(); // the game has just started
   const now = R.player(st, ui.p).hand;
-  ui.bumped = R.RES.filter((r) => now[r] > before[r]);
+  ui.bumped = from ? [] : R.RES.filter((r) => now[r] > before[r]); // dealt cards bump when they land
   cover(); save(); render();
   ui.bumped = [];
-  const won = winner();
-  if (won && won.id !== was) app.dialog.alert(`${esc(won.name)} has ${R.points(st, won.id).total} victory points.`, 'That is the game');
+  if (from) dealCards(from);
+  celebrate();
+}
+/** Where dealt cards start: the number that was tapped, or the middle of the screen for starting cards. */
+function dealFrom(ev) {
+  if (ev.t === 'start' && !G.pass) return { x: innerWidth / 2, y: innerHeight * 0.6 };
+  if (ev.t !== 'roll') return null;
+  const b = $(`#dock [data-a=roll][data-v="${ev.n}"], #dock [data-n="${ev.n}"]`)?.getBoundingClientRect();
+  return b?.width ? { x: b.left + b.width / 2, y: b.top + b.height / 2 } : null;
+}
+/** Cards fly to the visible hand, and to the name of everyone else who was paid. */
+function dealCards(from) {
+  const moves = [];
+  for (const [id, bag] of log.at(-1).delta) for (const r of R.RES) {
+    const n = bag[r] || 0, mine = id === ui.p, to = $(mine ? `#tab-play .hand .rcard.${r}` : `#tab-play .who [data-p="${id}"]`);
+    if (!to) continue;
+    const num = mine ? $('strong', to) : null;
+    if (num) num.textContent = R.player(st, id).hand[r] - n; // count up as the cards arrive
+    for (let i = 0; i < n; i++) moves.push({ res: r, to, onLand: () => { if (num) { num.textContent = +num.textContent + 1; to.classList.remove('bump'); void to.offsetWidth; to.classList.add('bump'); } } });
+  }
+  fx.deal(from, moves);
+}
+/** Shows the winner screen once per win. Undoing the winning entry re-arms it. */
+function celebrate() {
+  const w = winner(), id = w ? w.id : null;
+  if ((G.won ?? null) === id) return;
+  G.won = id; save();
+  if (!w) return;
+  const game = G.id;
+  setTimeout(() => {
+    if (G.id !== game || winner()?.id !== id) return;
+    const x = R.points(st, id), got = st.gained[id], best = [...R.RES].sort((a, b) => got[b] - got[a])[0];
+    const parts = [x.settle && plural(x.settle, 'settlement'), x.city && (x.city === 2 ? '1 city' : `${x.city / 2} cities`), x.vp && plural(x.vp, 'point card'), x.road && 'longest road', x.army && 'largest army'].filter(Boolean).join(', ');
+    const rest = st.players.filter((p) => p.id !== id).sort((a, b) => openPoints(b.id) - openPoints(a.id));
+    $('#app').inert = true;
+    fx.winner(colorOf(w), `<h1>${esc(w.name)} wins</h1><p class="win-pts"><b>${x.total}</b> victory points after ${plural(st.rolls.length, 'roll')}</p><p>${parts}</p>
+      ${got[best] ? `<p class="win-best">Most collected ${pay(best, got[best])}</p>` : ''}
+      ${rest.length ? `<ul class="win-rest">${rest.map((p) => `<li>${dot(p)}<span>${esc(p.name)}</span><b>${openPoints(p.id)}</b></li>`).join('')}</ul>${rest.some((p) => p.dev.length) ? '<p class="fine">The others are shown without hidden cards.</p>' : ''}` : ''}
+      <button class="btn gold wide" data-w="new">New game</button><button class="btn ghost wide" data-w="back">Back to this game</button>`,
+    (v) => { $('#app').inert = !$('#cover').hidden; if (v === 'new') { hideCover(); newGame(false); } });
+  }, 650); // let the winning piece land first
 }
 function undo() {
   if (!G?.events.length) return;
+  if (final()) return toast('Dice rolls, drawn cards and thefts are final in a simulation.');
   const f = passing() ? G.flow : null;
   if (f && G.events.length <= f.from) return toast('Earlier turns are closed. Switch off "Pass one phone around" in the menu to go back further.');
   const gone = log.at(-1);
@@ -78,7 +129,7 @@ function undo() {
   G.events.pop(); G.updated = Date.now();
   ({ st, log } = R.replay(G));
   ui.mode = 'look'; ui.pick = null; cover();
-  save(); render(); toast(`Undone: ${gone.text}`);
+  save(); render(); toast(`Undone: ${gone.text}`); celebrate();
   if (f?.queue.length) resume();
 }
 
@@ -102,6 +153,12 @@ function winner() {
    G.pass  the setting, G.flow the place in the current turn (both saved with the game):
    turn, step (roll, trade, build, cards), from (first entry of this turn), prev (same for the turn before),
    queue (players who still discard after a 7), robber (it still has to move), ends (entry count when each player last finished) */
+/** Simulation: the app is the whole game. Otherwise it only keeps track of a real one. */
+const sim = () => Boolean(G?.sim && st.players.length > 1);
+const simSetup = () => sim() && st.phase === 'setup';
+const noPieces = () => !Object.keys(st.b).length;
+/** Dice, drawn cards and thefts are final in a simulation, or a bad result could be tried again. */
+const final = () => sim() && ['roll', 'dev', 'steal', 'start'].includes(log.at(-1)?.t);
 const passing = () => Boolean(G?.pass && st.phase === 'play' && st.players.length > 1);
 const newFlow = () => ({ turn: st.rolls.length || 1, step: st.rolls.length ? 'trade' : 'roll', from: G.events.length, prev: null, queue: [], robber: false, ends: {} });
 const active = () => (passing() ? st.players[(G.flow.turn - 1) % st.players.length] : R.roller(st));
@@ -134,7 +191,7 @@ function resume() {
   G.flow ||= newFlow();
   const f = G.flow, turn = active(), p = f.queue[0] ?? turn.id;
   const go = () => {
-    ui.holder = p; ui.p = p; ui.mode = 'look'; ui.pick = null; cover(); render();
+    ui.holder = p; ui.p = p; ui.mode = 'look'; ui.pick = null; cover(); render(); celebrate();
     if (f.queue.length) return discardSheet(p, () => { f.queue.shift(); save(); resume(); });
     if (f.robber) askRobber(p);
   };
@@ -207,10 +264,10 @@ function tradeSheet() {
   sheet(() => {
     const [ok, why] = check();
     return `${top('Trade')}
-      <div class="chips">${chip('w', 'bank', 'Bank or harbour', w === 'bank')}${st.players.filter((x) => x.id !== p).map((x) => chip('w', x.id, dot(x) + esc(x.name), w === x.id)).join('')}${passing() ? '' : chip('w', 'other', 'Someone else', w === 'other')}</div>
+      <div class="chips">${chip('w', 'bank', `Bank or ${words.port}`, w === 'bank')}${st.players.filter((x) => x.id !== p).map((x) => chip('w', x.id, dot(x) + esc(x.name), w === x.id)).join('')}${passing() ? '' : chip('w', 'other', 'Someone else', w === 'other')}</div>
       <div class="sec"><h3>You give</h3>${picker(give, 'g', (r) => me.hand[r])}
       ${w === 'bank' ? `<p class="fine">Your rates: ${R.RES.map((r) => `${R.RES_NAME[r].toLowerCase()} ${R.rate(st, p, r)}:1`).join(', ')}</p>` : ''}</div>
-      <div class="sec"><h3>You get</h3>${picker(get, 't', (r) => (typeof w === 'number' && !passing() ? R.player(st, w).hand[r] : 19))}</div>
+      <div class="sec"><h3>You get</h3>${picker(get, 't', (r) => (typeof w === 'number' && !passing() ? R.player(st, w).hand[r] : sim() && w === 'bank' ? R.bank(st, r) : 19))}</div>
       ${why ? `<p class="bad">${why}</p>` : ''}<button class="btn wide" data-s="ok" ${ok ? '' : 'disabled'}>Trade</button>`;
   }, {
     ...steps(give, 'g'), ...steps(get, 't'),
@@ -222,11 +279,28 @@ function tradeSheet() {
   });
 }
 
+const DEV_TEXT = { knight: 'Move the robber and steal a card.', vp: 'One victory point. Keep it covered until you win.', roads: 'Build two roads for free.', plenty: 'Take any two cards from the bank.', mono: 'Name a resource and collect all of it from everyone.' };
+const DEV_ICON = { knight: 'robber', vp: 'settle', roads: 'road', plenty: 'trade', mono: 'hexes' };
+function buyDev() {
+  if (!R.deckSize(st)) return toast('All 25 development cards are gone.');
+  afford('dev', sim() ? drawDev : devSheet);
+}
+/** Draws from what is left of the 25 cards. Saved before it is shown, so reloading does not draw again. */
+function drawDev() {
+  const pool = Object.entries(R.deck(st)).flatMap(([k, n]) => Array(n).fill(k));
+  if (!pool.length) return toast('No known cards are left to draw.');
+  const k = pool[Math.floor(Math.random() * pool.length)];
+  act({ t: 'dev', p: ui.p, k });
+  setTimeout(() => sheet(() => `${top('You drew')}<div class="drawn"><span>${ico(DEV_ICON[k])}</span><h3>${R.DEV[k]}</h3><p>${DEV_TEXT[k]}</p></div>
+    <button class="btn wide" data-s="x">Keep it face down</button>`, {}), 380);
+}
 function devSheet() {
   const p = ui.p;
-  sheet(() => `${top('Which card did you draw?')}<p class="fine">Stays covered on the Play screen until you tap Show. Choose face-down if you are tracking someone else.</p>
+  sheet(() => `${top('Which card did you draw?')}
+    <button class="btn gold wide" data-s="rnd">${ico('dice')}Draw a random card</button>
+    <p class="fine">Or pick the real card you drew. It stays covered on the Play screen until you tap Show. Choose face-down if you are tracking someone else.</p>
     <div class="devs">${Object.entries(R.DEV).map(([k, n]) => `<button class="btn ghost wide" data-s="k" data-v="${k}">${n}</button>`).join('')}</div>`,
-  { k: (k, c) => { c.close(); act({ t: 'dev', p, k }); } });
+  { k: (k, c) => { c.close(); act({ t: 'dev', p, k }); }, rnd: (_, c) => { c.close(); drawDev(); } });
 }
 
 function playDev(k, p = ui.p) {
@@ -234,7 +308,7 @@ function playDev(k, p = ui.p) {
   if (k === 'roads') { act({ t: 'roads', p }); setMode('road'); return toast('Place two free roads.'); }
   if (k === 'unknown') return sheet(() => `${top('Which card is played?')}<div class="devs">${['knight', 'roads', 'plenty', 'mono'].map((x) => `<button class="btn ghost wide" data-s="k" data-v="${x}">${R.DEV[x]}</button>`).join('')}</div>`, { k: (x, c) => { c.close(); playDev(x, p); } });
   const bag = {};
-  if (k === 'plenty') return sheet(() => `${top('Take two cards')}${picker(bag, 'g', () => (R.sum(bag) < 2 ? 9 : bag[0] || 0))}<button class="btn wide" data-s="ok" ${R.sum(bag) === 2 ? '' : 'disabled'}>Take cards</button>`,
+  if (k === 'plenty') return sheet(() => `${top('Take two cards')}${picker(bag, 'g', (r) => (R.sum(bag) >= 2 ? 0 : sim() ? R.bank(st, r) : 9))}<button class="btn wide" data-s="ok" ${R.sum(bag) === 2 ? '' : 'disabled'}>Take cards</button>`,
     { ...steps(bag, 'g'), ok: (_, c) => { c.close(); act({ t: 'plenty', p, get: clean(bag) }); } });
   let r = 'wood', extra = 0;
   const others = () => st.players.filter((x) => x.id !== p).reduce((a, x) => a + x.hand[r], 0);
@@ -248,17 +322,18 @@ function playDev(k, p = ui.p) {
 /* ---------- a seven: discard, robber, steal ---------- */
 function roll(n) {
   if (st.phase !== 'play') return;
+  const robs = n === 7 && !R.calm(st);
   if (passing()) {
     const f = G.flow, me = active().id;
     if (f.step !== 'roll' || f.robber) return;
     f.step = 'trade';
-    if (n === 7) { f.robber = true; f.queue = st.players.filter((p) => R.sum(p.hand) > 7).map((p) => p.id).sort((a, b) => (b === me) - (a === me)); }
+    if (robs) { f.robber = true; f.queue = st.players.filter((p) => R.sum(p.hand) > 7).map((p) => p.id).sort((a, b) => (b === me) - (a === me)); }
     act({ t: 'roll', n });
-    if (n === 7) resume();
+    if (robs) resume();
     return;
   }
   act({ t: 'roll', n });
-  if (n !== 7) return;
+  if (!robs) return;
   const by = st.players.length > 1 ? R.roller(st).id : null;
   const over = st.players.filter((p) => R.sum(p.hand) > 7).map((p) => p.id);
   const next = () => (over.length ? discardSheet(over.shift(), next) : askRobber(by));
@@ -268,7 +343,7 @@ function discardSheet(p, then) {
   const me = R.player(st, p), need = Math.floor(R.sum(me.hand) / 2), bag = {};
   // However the sheet is closed, the robber still has to move.
   sheet(() => `${top(`${esc(me.name)} discards ${need}`, passing())}<p class="fine">${R.sum(me.hand)} cards in hand. Chosen so far: ${R.sum(bag)}.</p>${picker(bag, 'g', (r) => (R.sum(bag) < need ? me.hand[r] : bag[r] || 0))}
-    <button class="btn wide" data-s="ok" ${R.sum(bag) === need ? '' : 'disabled'}>Discard ${need}</button><button class="btn ghost wide" data-s="x">Skip</button>`,
+    <button class="btn wide" data-s="ok" ${R.sum(bag) === need ? '' : 'disabled'}>Discard ${need}</button>${sim() ? '' : '<button class="btn ghost wide" data-s="x">Skip</button>'}`,
   { ...steps(bag, 'g'), ok: (_, c) => { c.close(); if (R.sum(bag) === need && !bag.done) { act({ t: 'discard', p, lose: clean(bag) }); Object.defineProperty(bag, 'done', { value: true }); } }, closed: then }, passing());
 }
 function askRobber(by) { ui.robberBy = by; setMode('robber'); }
@@ -283,11 +358,11 @@ function stealSheet(h) {
     to = active().id; from = prey.find((x) => R.sum(x.hand))?.id;
     if (from == null) { toast(prey.length ? 'Nobody on that tile has cards.' : 'Nobody to steal from on that tile.'); return goBack(); }
     const take = (r, c) => { c.close(); act({ t: 'steal', to, from, r }); toast(`You took ${R.RES_NAME[r].toLowerCase()}`); };
-    return sheet(() => `${top('Steal a card')}<div class="chips">${prey.map((x) => chip('from', x.id, `${dot(x)}${esc(x.name)}, ${plural(R.sum(x.hand), 'card')}`, from === x.id)).join('')}</div>
+    return sheet(() => `${top('Steal a card', sim())}<div class="chips">${prey.map((x) => chip('from', x.id, `${dot(x)}${esc(x.name)}, ${plural(R.sum(x.hand), 'card')}`, from === x.id)).join('')}</div>
       <button class="btn gold wide" data-s="rnd" ${R.sum(R.player(st, from).hand) ? '' : 'disabled'}>Draw a random card</button>
-      <div class="sec"><h3>Playing with real cards? Tap the one you drew</h3><div class="pal" style="grid-template-columns:repeat(5,minmax(0,1fr))">${R.RES.map((r) => `<button class="${r}" data-s="r" data-v="${r}">${ico(r)}${R.RES_NAME[r]}</button>`).join('')}</div></div>
-      <button class="btn ghost wide" data-s="x">No card taken</button>`,
-    { from: (v) => { from = +v; }, r: take, rnd: (_, c) => { const h = R.player(st, from).hand, all = R.RES.flatMap((r) => Array(h[r]).fill(r)); take(all[Math.floor(Math.random() * all.length)], c); }, closed: goBack });
+      ${sim() ? '' : `<div class="sec"><h3>Playing with real cards? Tap the one you drew</h3><div class="pal" style="grid-template-columns:repeat(5,minmax(0,1fr))">${R.RES.map((r) => `<button class="${r}" data-s="r" data-v="${r}">${ico(r)}${R.RES_NAME[r]}</button>`).join('')}</div></div>
+      <button class="btn ghost wide" data-s="x">No card taken</button>`}`,
+    { from: (v) => { from = +v; }, r: take, rnd: (_, c) => { const h = R.player(st, from).hand, all = R.RES.flatMap((r) => Array(h[r]).fill(r)); take(all[Math.floor(Math.random() * all.length)], c); }, closed: goBack }, sim());
   }
   sheet(() => `${top('Was a card stolen?')}<p class="fine">Robber is now on ${tile.r ? R.RES_NAME[tile.r].toLowerCase() : 'this tile'}${tile.n ? ' ' + tile.n : ''}.</p>
     <div class="sec"><h3>Thief</h3><div class="chips">${st.players.map((x) => chip('to', x.id, dot(x) + esc(x.name), to === x.id)).join('')}${chip('to', 'other', 'Someone else', to === 'other')}</div></div>
@@ -302,7 +377,9 @@ const WORD = { road: 'road', settle: 'settlement', city: 'city', dev: 'developme
 function afford(kind, go) {
   const me = R.player(st, ui.p);
   if (st.phase === 'setup' || (kind === 'road' && me.free > 0) || R.canPay(me.hand, R.COST[kind])) return go();
-  const m = Object.entries(R.missing(me.hand, R.COST[kind])).map(([r, n]) => `${n} ${R.RES_NAME[r].toLowerCase()}`).join(', ');
+  const short = R.missing(me.hand, R.COST[kind]);
+  const m = Object.entries(short).map(([r, n]) => `${n} ${R.RES_NAME[r].toLowerCase()}`).join(', ');
+  if (sim()) return toast(`You still need ${m}.`);
   app.dialog.create({ title: 'Not enough cards', text: `The tracked hand is missing ${m}. Build the ${WORD[kind]} anyway if the real hand has it.`, buttons: [{ text: 'Cancel' }, { text: 'Build anyway', strong: true, onClick: go }] }).open();
 }
 const left = (kind) => {
@@ -310,6 +387,11 @@ const left = (kind) => {
   return R.LIMIT[kind] - (kind === 'road' ? R.roadCount(st, ui.p) : b.filter((x) => x.t === (kind === 'city' ? 'c' : 's')).length);
 };
 function setMode(m) {
+  if (sim() && st.phase === 'play' && R.COST[m]) {
+    const me = R.player(st, ui.p);
+    if (!(m === 'road' && me.free) && !R.canPay(me.hand, R.COST[m])) return afford(m);
+    if (m === 'settle' && left('settle') && !R.linkedSettle(st, ui.p).length) return toast('No free corner touches your roads. Build a road first.');
+  }
   if (['road', 'settle', 'city'].includes(m)) {
     if (!left(m)) { toast(`All ${R.LIMIT[m]} ${m === 'city' ? 'cities' : WORD[m] + 's'} are on the board.`); m = 'look'; }
     else if (m === 'city' && !R.buildings(st, ui.p).some((b) => b.t === 's')) { toast('A city replaces a settlement. Place one first.'); m = 'look'; }
@@ -336,6 +418,8 @@ function tapBoard(kind, i) {
   if (kind !== 'h') { ui.pick = { k: kind, i }; return render(); }
   if (kind === 'h' && m === 'robber') {
     if (i === st.robber) return toast('The robber has to move to a different tile.');
+    const safe = st.rules.shield && R.HEX[i].v.map((v) => st.b[v]?.p).find((x) => x != null && x !== ui.robberBy && openPoints(x) <= 2);
+    if (safe != null && safe !== false) return toast(`${R.player(st, safe).name} has 2 points or fewer, so this tile is protected.`);
     if (passing()) G.flow.robber = false;
     ui.mode = 'look'; act({ t: 'robber', h: i });
     return stealSheet(i);
@@ -378,15 +462,16 @@ function boardSVG(b, o = {}) {
     return `<use href="#${x.t === 'c' ? 'city' : 'settle'}" x="${V.x * U - s / 2}" y="${V.y * U - s / 2 - 1}" width="${s}" height="${s}" fill="${colorOf(R.player(st, x.p))}" stroke="#0c2534" stroke-width="2"/>`;
   }).join('');
   const spot = (k, i, at, label) => spots.push(`<g class="spot" data-${k}="${i}" data-x="${at.x * U}" data-y="${at.y * U}" role="button" aria-label="${label}"><circle class="t" cx="${at.x * U}" cy="${at.y * U}" r="19"/><circle cx="${at.x * U}" cy="${at.y * U}" r="7.500" fill="#ffcf4d" stroke="#0c2534" stroke-width="2"/></g>`);
-  if (o.mode === 'settle') R.legalSettle(st).forEach((v) => spot('v', v, R.VERT[v], 'Place settlement here'));
+  if (o.mode === 'settle') (sim() && st.phase === 'play' ? R.linkedSettle(st, ui.p) : R.legalSettle(st)).forEach((v) => spot('v', v, R.VERT[v], 'Place settlement here'));
   if (o.mode === 'city') R.buildings(st, ui.p).filter((x) => x.t === 's').forEach((x) => spot('v', x.v, R.VERT[x.v], 'Upgrade this settlement'));
   if (o.mode === 'road') {
     const net = new Set(R.buildings(st, ui.p).map((x) => x.v));
     Object.entries(st.roads).forEach(([e, p]) => { if (p === ui.p) { net.add(R.EDGE[e].a); net.add(R.EDGE[e].b); } });
     const ok = (v) => net.has(v) && (!st.b[v] || st.b[v].p === ui.p);
-    R.EDGE.forEach((E, i) => { if (st.roads[i] == null && (!net.size || ok(E.a) || ok(E.b))) spot('e', i, E, 'Place road here'); });
+    const last = simSetup() ? R.player(st, ui.p).last : null; // a starting road leads away from the settlement just placed
+    R.EDGE.forEach((E, i) => { if (last != null && E.a !== last && E.b !== last) return; if (st.roads[i] == null && (!net.size || ok(E.a) || ok(E.b))) spot('e', i, E, 'Place road here'); });
   }
-  if (o.mode === 'port') R.COAST.forEach((e) => { if (!b.ports[e]) { const E = R.EDGE[e], h = R.HEX[E.h[0]]; spot('e', e, { x: E.x + (E.x - h.x) * 0.350, y: E.y + (E.y - h.y) * 0.350 }, 'Harbour here'); } else { const E = R.EDGE[e], h = R.HEX[E.h[0]], x = E.x + (E.x - h.x) * 0.620, y = E.y + (E.y - h.y) * 0.620; spots.push(`<g class="spot" data-e="${e}" data-x="${x * U}" data-y="${y * U}" role="button" aria-label="Remove harbour"><circle class="t" cx="${x * U}" cy="${y * U}" r="19"/></g>`); } });
+  if (o.mode === 'port') R.COAST.forEach((e) => { if (!b.ports[e]) { const E = R.EDGE[e], h = R.HEX[E.h[0]]; spot('e', e, { x: E.x + (E.x - h.x) * 0.350, y: E.y + (E.y - h.y) * 0.350 }, `${Port()} here`); } else { const E = R.EDGE[e], h = R.HEX[E.h[0]], x = E.x + (E.x - h.x) * 0.620, y = E.y + (E.y - h.y) * 0.620; spots.push(`<g class="spot" data-e="${e}" data-x="${x * U}" data-y="${y * U}" role="button" aria-label="Remove ${words.port}"><circle class="t" cx="${x * U}" cy="${y * U}" r="19"/></g>`); } });
   if (o.pick) { // preview of the chosen spot
     const { k, i } = o.pick, c = colorOf(R.player(st, ui.p)), at = k === 'e' ? R.EDGE[i] : R.VERT[i], x = at.x * U, y = at.y * U;
     spots.push(`<circle cx="${x}" cy="${y}" r="21" fill="#ffcf4d" stroke="#0c2534" stroke-width="2.500"/>`);
@@ -406,18 +491,18 @@ function nearSpot(e) {
 }
 
 /* ---------- views ---------- */
-const who = () => (st.players.length < 2 ? '' : passing() ? `<div class="who">${st.players.map((p) => `<span class="tag ${p.id === ui.p ? 'on' : ''}">${dot(p)}${esc(p.name)} <b>${openPoints(p.id)}</b><small>${plural(R.sum(p.hand), 'card')}</small></span>`).join('')}</div>` : `<div class="who">${st.players.map((p) => `<button data-a="who" data-v="${p.id}" aria-pressed="${p.id === ui.p}">${dot(p)}${esc(p.name)} <b>${openPoints(p.id)}</b></button>`).join('')}</div>`);
+const who = () => (st.players.length < 2 ? '' : passing() ? `<div class="who">${st.players.map((p) => `<span data-p="${p.id}" class="tag ${p.id === ui.p ? 'on' : ''}">${dot(p)}${esc(p.name)} <b>${openPoints(p.id)}</b><small>${plural(R.sum(p.hand), 'card')}</small></span>`).join('')}</div>` : `<div class="who">${st.players.map((p) => `<button data-a="who" data-p="${p.id}" data-v="${p.id}" aria-pressed="${p.id === ui.p}">${dot(p)}${esc(p.name)} <b>${openPoints(p.id)}</b></button>`).join('')}</div>`);
 
 function viewSetup() {
   const ready = R.boardIssues(st).ready;
   const placed = st.players.map((p) => [p, R.buildings(st, p.id).length, R.roadCount(st, p.id)]);
   const any = placed.some((x) => x[1] >= 2);
   const step = (n, done, title, text, btn) => `<div class="step ${done ? 'done' : ''}"><span class="n">${done ? '✓' : n}</span><div><h3>${title}</h3><p class="fine">${text}</p></div>${btn}</div>`;
-  return `<div class="wrap"><div class="sec"><h1 style="font-size:32px;color:#fff">Set up the table</h1><p>Copy your real board once. After that, one tap per dice roll does the bookkeeping.</p></div>
+  return `<div class="wrap"><div class="sec"><h1 style="font-size:32px;color:#fff">Set up the table</h1><p>${sim() ? 'The app shuffles, rolls and deals. Place your starting pieces in turn, then play.' : 'Copy your real board once. After that, one tap per dice roll does the bookkeeping.'}</p></div>
     <div class="steps">
-      ${step(1, ready, 'The island', ready ? 'All 19 tiles are set.' : 'Terrain, numbers and harbours.', `<button class="btn ${ready ? 'ghost' : 'gold'}" data-a="edit">${ready ? 'Edit' : 'Set'}</button>`)}
+      ${step(1, ready, 'The island', ready ? 'All 19 tiles are set.' : `Terrain, numbers and ${words.port}s.`, `<button class="btn ${ready ? 'ghost' : 'gold'}" data-a="edit" ${sim() && !noPieces() ? 'disabled' : ''}>${sim() ? 'Shuffle' : ready ? 'Edit' : 'Set'}</button>`)}
       ${step(2, placed.every((x) => x[1] >= 2 && x[2] >= 2), 'Starting pieces', placed.map(([p, a, b]) => `${esc(p.name)}: ${a} of 2 settlements, ${b} of 2 roads`).join('<br>'), `<button class="btn ${ready && !any ? 'gold' : 'ghost'}" data-a="mode" data-v="settle" ${ready ? '' : 'disabled'}>Place</button>`)}
-      ${step(3, false, 'First roll', 'Deals starting cards from the settlement each player placed last.', `<button class="btn ${any ? 'gold' : 'ghost'}" data-a="start" ${ready ? '' : 'disabled'}>Start</button>`)}
+      ${step(3, false, 'First roll', 'Deals starting cards from the settlement each player placed last.', `<button class="btn ${any ? 'gold' : 'ghost'}" data-a="start" ${ready && !(sim() && R.setupTurn(st)) ? '' : 'disabled'}>Start</button>`)}
     </div></div>`;
 }
 
@@ -439,8 +524,8 @@ function viewPlay() {
     <div class="sec">
     <div class="vp"><div class="vp-top"><b>${shown}</b><p>of ${G.target} victory points<br><span class="fine">${from || 'Nothing on the board yet'}</span></p>${me.dev.length ? peekBtn : ''}</div>
       <div class="track" aria-hidden="true">${Array.from({ length: Math.max(G.target, shown) }, (_, i) => `<i class="${marks[i] ? 'on' : ''}">${marks[i] ? ico(marks[i]) : ''}</i>`).join('')}</div></div>
-    <div class="head" style="margin-top:8px"><h2>Hand</h2><span class="${cards > 7 ? 'warn' : 'fine'}">${cards > 7 ? `${cards} cards, a 7 costs you ${Math.floor(cards / 2)}` : plural(cards, 'card')}</span></div>
-    <div class="hand">${R.RES.map((r) => `<div class="rcard ${r} ${me.hand[r] ? '' : 'none'} ${ui.bumped.includes(r) ? 'bump' : ''}"><button data-a="adj" data-v="${r}" data-n="1" aria-label="Add one ${R.RES_NAME[r]}">+</button><div class="face">${ico(r)}<strong>${me.hand[r]}</strong><small>${R.RES_NAME[r]}</small></div><button data-a="adj" data-v="${r}" data-n="-1" aria-label="Remove one ${R.RES_NAME[r]}" ${me.hand[r] ? '' : 'disabled'}>−</button></div>`).join('')}</div></div>
+    <div class="head" style="margin-top:8px"><h2>Hand</h2><span class="${cards > 7 && !R.calm(st) ? 'warn' : 'fine'}">${cards > 7 && !R.calm(st) ? `${cards} cards, a 7 costs you ${Math.floor(cards / 2)}` : plural(cards, 'card')}</span></div>
+    <div class="hand">${R.RES.map((r) => `<div class="rcard ${r} ${me.hand[r] ? '' : 'none'} ${ui.bumped.includes(r) ? 'bump' : ''}">${sim() ? '' : `<button data-a="adj" data-v="${r}" data-n="1" aria-label="Add one ${R.RES_NAME[r]}">+</button>`}<div class="face">${ico(r)}<strong>${me.hand[r]}</strong><small>${R.RES_NAME[r]}</small></div>${sim() ? '' : `<button data-a="adj" data-v="${r}" data-n="-1" aria-label="Remove one ${R.RES_NAME[r]}" ${me.hand[r] ? '' : 'disabled'}>−</button>`}</div>`).join('')}</div></div>
     ${passing() ? '' : `<div class="sec"><h2>Build and trade</h2><div class="acts">${buildActs(me)}
       <button class="act can" data-a="trade">${ico('trade')}<b style="grid-row:1/3">Trade</b></button><button class="act can" data-a="robber">${ico('robber')}<b style="grid-row:1/3">Move robber</b></button></div></div>`}
     <div class="sec" id="cards"><h2>Special cards</h2>
@@ -458,7 +543,9 @@ function viewDock() {
   };
   const got = openDelta(last).map(([id, bag]) => (many ? dot(R.player(st, id)) : '') + pays(bag, true)).join('');
   const grid = `<div class="pad">${[2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12].map(tok).join('')}<button class="tok rnd" data-a="random" aria-label="Roll the dice for me">${ico('dice')}<span>Roll</span></button></div>`;
-  if (passing()) return passDock(last, got, grid);
+  // In a simulation the tokens only show what each number pays. The app rolls.
+  const shown = !sim() ? grid : `${grid.replace(/<button class="tok rnd".*?<\/button>/s, `<span class="tok rnd">${ico('dev')}<span>${R.deckSize(st)} left</span></span>`).replace(/<button class="tok([^>]*?)data-a="roll" data-v="(\d+)"([^>]*)>(.*?)<\/button>/gs, '<span class="tok$1data-n="$2" role="img"$3>$4</span>')}<button class="btn gold wide" data-a="random">${ico('dice')}Roll the dice</button>`;
+  if (passing()) return passDock(last, got, shown);
   return `<div class="dock-in"><div class="last"><div role="status"><p>${esc(last.text)}</p><div class="pays">${got || (last.t === 'roll' && last.n !== 7 ? '<span class="fine">Nobody collected</span>' : '')}</div></div>
       <button class="btn" data-a="undo" aria-label="Undo: ${esc(last.text)}">${ico('undo')}Undo</button></div>
     <div class="head"><h2>What was rolled?</h2><span class="fine">${many ? `${esc(st.players[st.rolls.length % st.players.length].name)} rolls next` : `Roll ${st.rolls.length + 1}`}</span></div>
@@ -470,7 +557,7 @@ function passDock(last, got, grid) {
   const names = { roll: 'Roll', trade: 'Trade', build: 'Build', ...(me.dev.length ? { cards: 'Cards' } : {}) };
   const step = names[f.step] ? f.step : 'build', order = Object.keys(names), at = order.indexOf(step), after = order[at + 1];
   const since = started ? null : sinceLast(me.id);
-  const head = started ? `<div role="status"><p>${esc(last.text)}</p><div class="pays">${got || (last.t === 'roll' && last.n !== 7 ? '<span class="fine">Nobody collected</span>' : '')}</div></div><button class="btn" data-a="undo" aria-label="Undo: ${esc(last.text)}">${ico('undo')}Undo</button>`
+  const head = started ? `<div role="status"><p>${esc(last.text)}</p><div class="pays">${got || (last.t === 'roll' && last.n !== 7 ? '<span class="fine">Nobody collected</span>' : '')}</div></div>${final() ? '' : `<button class="btn" data-a="undo" aria-label="Undo: ${esc(last.text)}">${ico('undo')}Undo</button>`}`
     : `<div role="status"><p>${first ? 'Your cards so far' : 'Since your last turn'}</p><div class="pays">${pays(since, !first) || '<span class="fine">Your hand did not change</span>'}</div></div>`;
   const pass = `<button class="btn gold wide" data-a="endturn"><span class="dot" style="--c:${colorOf(next)}"></span>End turn, pass to ${esc(next.name)}</button>`;
   const go = after ? `<button class="btn gold wide" data-a="step" data-v="${after}">Next: ${names[after].toLowerCase()}</button>` : pass;
@@ -486,7 +573,7 @@ function passDock(last, got, grid) {
 }
 function award(k, name, text) {
   const h = st.award[k] != null ? R.player(st, st.award[k]) : null;
-  return `<div class="dev"><div><b>${name}</b><small>${h ? `Held by ${esc(h.name)}. ` : ''}${text}</small></div><button class="btn ghost" data-a="award" data-v="${k}">Change</button></div>`;
+  return `<div class="dev"><div><b>${name}</b><small>${h ? `Held by ${esc(h.name)}. ` : ''}${text}</small></div>${sim() ? '' : `<button class="btn ghost" data-a="award" data-v="${k}">Change</button>`}</div>`;
 }
 function awardSheet(k) {
   sheet(() => `${top(k === 'road' ? 'Who holds longest road?' : 'Who holds largest army?')}<p class="fine">Automatic compares the players on this phone. If someone you are not tracking has it, choose nobody here.</p>
@@ -499,18 +586,18 @@ function viewBoard() {
   const me = R.player(st, ui.p), m = ui.mode, ready = R.boardIssues(st).ready;
   const hint = { look: 'Tap a tile to see who it pays.', road: `Tap an edge for ${esc(me.name)}. ${left('road')} left${me.free ? `, ${me.free} free` : ''}.`, settle: `Tap a corner for ${esc(me.name)}. ${left('settle')} left.`, city: 'Tap the settlement to upgrade.', robber: 'Tap the tile where the robber lands.' }[m];
   const sites = R.buildings(st, ui.p);
-  const allowed = (k) => !passing() || k === 'look' || (k === 'robber' ? G.flow.robber : !G.flow.robber && (G.flow.step !== 'roll' || (k === 'road' && me.free > 0)));
+  const allowed = (k) => simSetup() ? k === m : !passing() || k === 'look' || (k === 'robber' ? G.flow.robber : !G.flow.robber && (G.flow.step !== 'roll' || (k === 'road' && me.free > 0)));
   const spotInfo = () => {
     if (m === 'road') return 'Road goes here. Tap another edge to move it.';
     const got = R.VERT[ui.pick.i].h.map((h) => st.hexes[h]).filter((x) => x.r !== 'desert').sort((a, b) => R.pips(b.n) - R.pips(a.n));
-    return got.length ? `<span class="pays">${got.map((x) => `<span class="pay ${x.r}">On ${x.n}: ${m === 'city' ? 2 : 1}${ico(x.r)}</span>`).join('')}</span>` : 'Only desert here.';
+    return got.length ? `<span class="pays">${got.map((x) => `<span class="pay ${x.r}">On ${x.n}: ${(m === 'city' ? 2 : 1) * R.pay(st, x.n)}${ico(x.r)}</span>`).join('')}</span>` : 'Only desert here.';
   };
   return `<div class="wrap">${who()}
     <div class="sec">${boardSVG(st, { mode: m, pick: ui.pick })}
     <div class="seg">${MODES.map(([k, l, i]) => `<button data-a="mode" data-v="${k}" aria-pressed="${m === k}" ${(ready || k === 'look') && allowed(k) ? '' : 'disabled'}>${ico(i)}${l}</button>`).join('')}</div>
-    ${ui.pick ? `<div class="confirm"><div>${spotInfo()}</div><div class="two"><button class="btn ghost" data-a="unpick">Not here</button><button class="btn gold" data-a="place">${{ road: 'Build road', settle: 'Build settlement', city: 'Build city' }[m]}</button></div></div>` : `<div class="hint"><p>${ready ? hint : 'Set the tiles before placing pieces.'}</p>${ready && st.phase === 'setup' && sites.length ? '<button class="btn gold" data-a="tab" data-v="play">Done</button>' : m === 'look' ? `<button class="btn ${ready ? 'ghost' : 'gold'}" data-a="edit">${ready ? 'Edit tiles' : 'Set tiles'}</button>` : '<button class="btn ghost" data-a="mode" data-v="look">Cancel</button>'}</div>`}</div>
+    ${ui.pick ? `<div class="confirm"><div>${spotInfo()}</div><div class="two"><button class="btn ghost" data-a="unpick">Not here</button><button class="btn gold" data-a="place">${{ road: 'Build road', settle: 'Build settlement', city: 'Build city' }[m]}</button></div></div>` : `<div class="hint"><p>${ready ? hint : sim() ? 'Shuffle the island first.' : 'Set the tiles before placing pieces.'}</p>${ready && st.phase === 'setup' && (sim() ? !R.setupTurn(st) : sites.length) ? '<button class="btn gold" data-a="tab" data-v="play">Done</button>' : m === 'look' ? (sim() && !noPieces() ? '' : `<button class="btn ${ready ? 'ghost' : 'gold'}" data-a="edit">${sim() ? 'Shuffle island' : ready ? 'Edit tiles' : 'Set tiles'}</button>`) : `<button class="btn ghost" data-a="${simSetup() ? 'edit' : 'mode'}" data-v="look" ${simSetup() && !noPieces() ? 'hidden' : ''}>${simSetup() ? 'Shuffle again' : 'Cancel'}</button>`}</div>`}</div>
     <div class="sec"><h2>What ${esc(me.name)}'s places collect</h2>
-      ${sites.length ? `<div class="rows">${sites.map((s) => `<div class="site" style="--c:${colorOf(me)}">${ico(s.t === 'c' ? 'city' : 'settle')}<div class="pays">${R.VERT[s.v].h.map((h) => ({ ...st.hexes[h], h })).filter((x) => x.r && x.r !== 'desert').sort((a, b) => R.pips(b.n) - R.pips(a.n)).map((x) => `<span class="pay ${x.r}">On ${x.n}: ${s.t === 'c' ? 2 : 1}${ico(x.r)}${x.h === st.robber ? ' blocked' : ''}</span>`).join('') || '<span class="fine">Only desert or sea</span>'}</div></div>`).join('')}</div>` : '<p class="fine">Settlements and cities appear here with the numbers that pay them.</p>'}</div></div>`;
+      ${sites.length ? `<div class="rows">${sites.map((s) => `<div class="site" style="--c:${colorOf(me)}">${ico(s.t === 'c' ? 'city' : 'settle')}<div class="pays">${R.VERT[s.v].h.map((h) => ({ ...st.hexes[h], h })).filter((x) => x.r && x.r !== 'desert').sort((a, b) => R.pips(b.n) - R.pips(a.n)).map((x) => `<span class="pay ${x.r}">On ${x.n}: ${(s.t === 'c' ? 2 : 1) * R.pay(st, x.n)}${ico(x.r)}${x.h === st.robber ? ' blocked' : ''}</span>`).join('') || '<span class="fine">Only desert or sea</span>'}</div></div>`).join('')}</div>` : '<p class="fine">Settlements and cities appear here with the numbers that pay them.</p>'}</div></div>`;
 }
 
 const KIND = { all: () => true, rolls: (l) => ['roll', 'start'].includes(l.t), builds: (l) => ['road', 'settle', 'city', 'dev'].includes(l.t), trades: (l) => l.t === 'trade', cards: (l) => ['knight', 'plenty', 'mono', 'roads', 'steal', 'discard', 'robber'].includes(l.t) };
@@ -539,9 +626,10 @@ function viewStats() {
 
 function render() {
   if (!G) return;
+  if (simSetup() && R.boardIssues(st).ready) { const s = R.setupTurn(st); ui.mode = s ? s.mode : 'look'; if (s) ui.p = s.p; }
   const f = document.activeElement?.closest?.('[data-a]'), key = f && [f.dataset.a, f.dataset.v, f.dataset.n];
   $('#title').textContent = G.name;
-  $('#undo-b').disabled = G.events.length <= (passing() ? G.flow.from : 0);
+  $('#undo-b').disabled = final() || G.events.length <= (passing() ? G.flow.from : 0);
   $('#tab-play').innerHTML = viewPlay();
   $('#dock').innerHTML = st.phase === 'play' ? viewDock() : '';
   placeDock();
@@ -589,6 +677,11 @@ function popup(cls, view, on, opts = {}) {
 }
 
 function editBoard() {
+  if (sim()) {
+    if (!noPieces()) return;
+    act({ t: 'board', ...R.randomBoard() });
+    return toast('Island shuffled');
+  }
   const d = { hexes: st.hexes.map((h) => ({ ...h })), ports: { ...st.ports } };
   let step = 'land', brush = 'wood', num = 6, port = 'any', corner = false;
   const have = (k, v) => d.hexes.filter((h) => h[k] === v).length;
@@ -598,12 +691,12 @@ function editBoard() {
     const pal = {
       land: () => `<p>${is.blank ? `Pick a terrain, then tap its tiles. ${plural(is.blank, 'tile')} to go.` : 'All tiles are set. Continue with the numbers.'}</p><div class="pal">${Object.keys(R.TILE_COUNT).map((r) => `<button class="${r}" data-s="brush" data-v="${r}" aria-pressed="${brush === r}" aria-label="${R.RES_NAME[r]}">${ico(r)}${have('r', r)}/${R.TILE_COUNT[r]}</button>`).join('')}</div>`,
       num: () => `<p>${corner ? 'Tap the corner tile where token A lies. The rest is filled in counter-clockwise.' : is.noNum ? `Pick a number, then tap its tiles. ${plural(is.noNum, 'tile')} to go.` : 'All numbers are set.'}</p><div class="pal n" style="grid-template-columns:repeat(5,minmax(0,1fr))">${Object.keys(R.NUM_COUNT).map((n) => `<button class="${n === '6' || n === '8' ? 'red' : ''}" data-s="num" data-v="${n}" aria-pressed="${num === +n && !corner}"><b>${n}</b>${have('n', +n)}/${R.NUM_COUNT[n]}</button>`).join('')}</div><button class="btn ghost" data-s="corner" ${is.blank ? 'disabled' : ''}>${corner ? 'Cancel auto-fill' : 'Auto-fill in standard A to R order'}</button>`,
-      port: () => `<p>Optional, for 2:1 and 3:1 trade rates. Pick a type, then tap the coast. Tap a harbour to remove it.</p><div class="pal">${['any', ...R.RES].map((r) => `<button class="${r}" ${r === 'any' ? 'style="--c:#fff;--on:#0c2534"' : ''} data-s="port" data-v="${r}" aria-pressed="${port === r}" aria-label="${r === 'any' ? 'Any resource, 3 to 1' : R.RES_NAME[r]}">${r === 'any' ? '<b>3:1</b>' : ico(r)}${usedPort(r)}/${r === 'any' ? 4 : 1}</button>`).join('')}</div>`,
+      port: () => `<p>Optional, for 2:1 and 3:1 trade rates. Pick a type, then tap the coast. Tap a ${words.port} to remove it.</p><div class="pal">${['any', ...R.RES].map((r) => `<button class="${r}" ${r === 'any' ? 'style="--c:#fff;--on:#0c2534"' : ''} data-s="port" data-v="${r}" aria-pressed="${port === r}" aria-label="${r === 'any' ? 'Any resource, 3 to 1' : R.RES_NAME[r]}">${r === 'any' ? '<b>3:1</b>' : ico(r)}${usedPort(r)}/${r === 'any' ? 4 : 1}</button>`).join('')}</div>`,
     }[step]();
     return `<div class="s-top"><h2>Set the island</h2><button class="x" data-s="x" aria-label="Close without saving">×</button></div>
-      <div class="seg">${[['land', 'Terrain'], ['num', 'Numbers'], ['port', 'Harbours']].map(([k, l]) => `<button data-s="step" data-v="${k}" aria-pressed="${step === k}">${l}</button>`).join('')}</div>
+      <div class="seg">${[['land', 'Terrain'], ['num', 'Numbers'], ['port', `${Port()}s`]].map(([k, l]) => `<button data-s="step" data-v="${k}" aria-pressed="${step === k}">${l}</button>`).join('')}</div>
       ${boardSVG({ ...d, robber: null }, { mode: step === 'port' ? 'port' : null })}${pal}
-      ${step !== 'port' && is.ready ? '<button class="btn ghost" data-s="step" data-v="port">Add harbours</button>' : ''}<div class="two"><button class="btn ghost" data-s="shuffle">Random island</button>${step !== 'port' && !(is.ready) ? `<button class="btn gold" data-s="next" ${step === 'land' ? (is.blank ? 'disabled' : '') : (is.noNum ? 'disabled' : '')}>Next</button>` : `<button class="btn gold" data-s="ok" ${is.ready ? '' : 'disabled'}>Save island</button>`}</div>`;
+      ${step !== 'port' && is.ready ? `<button class="btn ghost" data-s="step" data-v="port">Add ${words.port}s</button>` : ''}<div class="two"><button class="btn ghost" data-s="shuffle">Random island</button>${step !== 'port' && !(is.ready) ? `<button class="btn gold" data-s="next" ${step === 'land' ? (is.blank ? 'disabled' : '') : (is.noNum ? 'disabled' : '')}>Next</button>` : `<button class="btn gold" data-s="ok" ${is.ready ? '' : 'disabled'}>Save island</button>`}</div>`;
   };
   const go = (f) => (v, c) => { f(v, c); c.draw(); };
   popup('sea', view, {
@@ -621,7 +714,18 @@ function editBoard() {
   });
 }
 
-const toggle = (key, on, off) => `<button class="tgl" role="switch" aria-checked="${!!on}" data-s="${key}" ${off ? 'disabled' : ''}><span><b>Pass one phone around</b><small>${off || 'Goes through each turn step by step and covers the screen before the next player takes over.'}</small></span><i></i></button>`;
+const tgl = (key, on, title, text, off, v = '') => `<button class="tgl" role="switch" aria-checked="${!!on}" data-s="${key}" data-v="${v}" ${off ? 'disabled' : ''}><span><b>${title}</b><small>${off || text}</small></span><i></i></button>`;
+const toggle = (key, on, off) => tgl(key, on, 'Pass one phone around', 'Goes through each turn step by step and covers the screen before the next player takes over.', off);
+/** Helper or Simulation. `why` explains why Simulation cannot be picked right now. */
+const playAs = (on, why) => `<div class="sec"><h3>Use the app as</h3><div class="chips">${chip('as', 'helper', 'Helper', !on)}<button class="chip" data-s="as" data-v="sim" aria-pressed="${!!on}" ${why ? 'disabled' : ''}>Simulation</button></div>
+  <p class="fine">${on ? 'The app is the whole game. It shuffles, rolls and deals, and one phone goes round. Hands cannot be edited.' : 'You play with the real board and cards. The app keeps track.'}${why ? ` ${why}` : ''}</p></div>`;
+const rulesLabel = (rules) => { const n = Object.keys(R.HOUSE).filter((k) => rules?.[k]).length; return `House rules: ${n ? `${n} on` : 'off'}`; };
+/** House rule switches. `get` returns the current rules, `flip` changes one, `then` runs once the sheet is closed. */
+function rulesSheet(get, flip, count, then, playing) {
+  sheet(() => `${top('House rules')}<p class="fine">Agree on these before you start. ${playing ? 'A change counts from now on, and earlier rolls stay as they were.' : 'You can change them later in the menu.'}</p>
+    ${Object.entries(R.HOUSE).map(([k, [name, text]]) => tgl('flip', get()?.[k], name, text(count), '', k)).join('')}
+    <button class="btn wide" data-s="x">Done</button>`, { flip, closed: then });
+}
 
 /** Home screen steps for this phone's system, or both if unknown. Empty once installed. */
 function installSteps() {
@@ -635,11 +739,18 @@ function installSteps() {
 }
 
 const SKIP = 'catan-companion:skip-intro';
-const skipIntro = { get() { try { return localStorage.getItem(SKIP) === '1'; } catch { return false; } }, set(v) { try { localStorage.setItem(SKIP, v ? '1' : '0'); } catch { /* optional */ } } };
+const skipIntro = { get(s) { try { return localStorage.getItem(SKIP + (s ? '-sim' : '')) === '1'; } catch { return false; } }, set(v, s) { try { localStorage.setItem(SKIP + (s ? '-sim' : ''), v ? '1' : '0'); } catch { /* optional */ } } };
 /** What new players need to know. With `start` it comes before a new game, without it it is the help page. */
-function intro(pass, many, start) {
-  let skip = skipIntro.get();
-  const points = [
+function intro(pass, many, start, asSim) {
+  let skip = skipIntro.get(asSim);
+  const points = asSim ? [
+    ['hexes', 'You do not need the box', 'The app shuffles the island, rolls the dice and deals the cards.'],
+    ['settle', 'Place your starting pieces in turn', 'The board shows who is next. The second settlement pays your starting cards.'],
+    ['trade', 'Follow the steps of your turn', 'Roll, trade, build, then play a card if you hold one. You can go back to trading until you end your turn.'],
+    ['undo', 'Some things are final', 'Dice rolls, drawn cards and thefts cannot be undone. Builds and trades can, until you end your turn.'],
+    ['robber', 'Hand the phone over at the cover screen', 'End your turn first, then pass it on. If the phone locks mid-turn, it reopens on your cards.'],
+    ['dev', 'Games live on this phone only', 'Clearing browser data deletes them. Copy a backup from the menu.'],
+  ] : [
     ['hexes', 'Copy your real board first', 'Set the tiles, then place the starting pieces. The settlement you place last pays your starting cards.'],
     ['dice', 'Enter every roll at the table', 'Tap the number, whoever rolled it. The app adds the cards, so do not add them by hand as well.'],
     ['trade', 'Enter trades, builds and thefts too', 'The app only knows what you tap. One missed trade makes the hand wrong.'],
@@ -654,12 +765,13 @@ function intro(pass, many, start) {
     <p class="fine">Made for the base game with up to four players, without expansions.</p>
     ${start ? `<button class="tgl" role="switch" aria-checked="${skip}" data-s="skip"><span><b>Do not show this again</b><small>You can still open it from the menu.</small></span><i></i></button>
     <div class="two tips-go"><button class="btn ghost" data-s="x">Back</button><button class="btn" data-s="ok">Start game</button></div>` : ''}`,
-  { skip: () => { skip = !skip; }, ok: (_, c) => { skipIntro.set(skip); c.close(); start(); } }, Boolean(start));
+  { skip: () => { skip = !skip; }, ok: (_, c) => { skipIntro.set(skip, asSim); c.close(); start(); } }, Boolean(start));
 }
 
 function newGame(first) {
   const people = [{ name: 'Me', color: 'red' }];
-  let target = 10, pass = false;
+  let target = 10, pass = false, asSim = false;
+  const rules = {};
   const free = () => Object.keys(COLORS).filter((c) => !people.some((p) => p.color === c));
   const read = (c) => c.el.querySelectorAll('input[data-i]').forEach((x) => { people[x.dataset.i].name = x.value; });
   const go = (f) => (v, c) => { read(c); f(v, c); c.draw(); };
@@ -668,12 +780,16 @@ function newGame(first) {
     <div class="rows">${people.map((p, i) => `<div class="prow"><button class="sw" data-s="color" data-v="${i}" aria-label="Change colour, now ${p.color}">${dot(p)}</button><input data-i="${i}" id="pl-${i}" value="${esc(p.name)}" maxlength="16" aria-label="Player ${i + 1} name" autocomplete="off">${i ? `<button class="x" data-s="drop" data-v="${i}" aria-label="Remove player">×</button>` : '<span></span>'}</div>`).join('')}</div>
     ${people.length < 4 ? '<button class="btn ghost" data-s="add">Add player</button>' : ''}
     <div class="s-top"><h3>Points to win</h3><div class="chips"><button class="btn ghost" data-s="t" data-v="-1" aria-label="One less">−</button><strong style="align-self:center;min-width:24px;text-align:center">${target}</strong><button class="btn ghost" data-s="t" data-v="1" aria-label="One more">+</button></div></div>
-    ${people.length > 1 ? toggle('pass', pass) : ''}
+    ${playAs(asSim, people.length < 2 ? 'Simulation needs at least two players.' : '')}
+    ${people.length > 1 && !asSim ? toggle('pass', pass) : ''}
+    <button class="btn ghost" data-s="rules">${rulesLabel(rules)}</button>
     <button class="btn wide" data-s="ok">Create game</button>${first ? '<button class="btn ghost wide" data-s="restore">Restore a backup</button>' : ''}`, {
     color: go((i) => { const k = Object.keys(COLORS), at = k.indexOf(people[i].color); people[i].color = [...k.slice(at + 1), ...k.slice(0, at)].find((x) => free().includes(x)); }),
     add: go(() => { people.push({ name: `Player ${people.length + 1}`, color: free()[0] }); }),
-    drop: go((i) => { people.splice(+i, 1); }),
+    drop: go((i) => { people.splice(+i, 1); if (people.length < 2) asSim = false; }),
+    as: go((v) => { asSim = v === 'sim'; }),
     pass: go(() => { pass = !pass; }),
+    rules: (_, c) => { read(c); rulesSheet(() => rules, (k) => { rules[k] = !rules[k]; }, people.length, () => { if (c.el.isConnected) { read(c); c.draw(); } }); },
     t: go((v) => { target = Math.min(20, Math.max(3, target + +v)); }),
     restore: (_, c) => restoreSheet(() => c.close()),
     ok: (_, c) => {
@@ -684,10 +800,10 @@ function newGame(first) {
       if (made) return;
       made = true;
       const now = Date.now();
-      const g = { v: 1, id: `g${now.toString(36)}`, name: new Date(now).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }) + ' game', created: now, updated: now, target, pass: pass && people.length > 1, flow: null, players: people.map((p, id) => ({ id, name: p.name.trim() || `Player ${id + 1}`, color: p.color })), events: [] };
+      const g = { v: 1, id: `g${now.toString(36)}`, name: new Date(now).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }) + ' game', created: now, updated: now, target, pass: (pass || asSim) && people.length > 1, sim: asSim, flow: null, rules: { ...rules }, players: people.map((p, id) => ({ id, name: p.name.trim() || `Player ${id + 1}`, color: p.color })), events: [] };
       games.push(g); ui.p = 0; ui.mode = 'look'; load(g); c.close(); render(); app.tab.show('#tab-play'); save();
       };
-      if (skipIntro.get()) create(); else intro(pass && many, many, create);
+      if (skipIntro.get(asSim)) create(); else intro(pass && many, many, create, asSim);
     },
   }, { stay: first });
 }
@@ -712,15 +828,21 @@ function menu() {
   popup('', () => `<div class="s-top"><h2>Games</h2><button class="x" data-s="x" aria-label="Close">×</button></div>
     <div>${[...games].sort((a, b) => b.updated - a.updated).map((g) => `<div class="game"><button data-s="open" data-v="${g.id}"><b>${esc(g.name)}${g.id === G.id ? ' (open)' : ''}</b><small>${g.players.map((p) => esc(p.name)).join(', ')}, ${plural(g.events.filter((e) => e.t === 'roll').length, 'roll')}</small></button><button class="x" data-s="del" data-v="${g.id}" aria-label="Delete ${esc(g.name)}">×</button></div>`).join('')}</div>
     <button class="btn wide" data-s="new">New game</button><div class="two"><button class="btn ghost" data-s="rename">Rename this game</button><button class="btn ghost" data-s="help">How it works</button></div>
-    <div class="sec"><h2>Settings for this game</h2>${toggle('pass', G.pass, G.players.length < 2 ? 'Needs at least two players in the game.' : '')}</div>
+    <div class="sec"><h2>Settings for this game</h2>${playAs(sim(), G.players.length < 2 ? 'Simulation needs at least two players.' : !sim() && st.phase === 'setup' && !noPieces() ? 'To switch to Simulation, undo the pieces on the board first.' : '')}
+      ${toggle('pass', G.pass, G.players.length < 2 ? 'Needs at least two players in the game.' : sim() ? 'Always on in a simulation.' : '')}
+      <button class="btn ghost" data-s="rules">${rulesLabel(st.rules)}</button></div>
+    <div class="sec"><h2>Settings for this phone</h2>${tgl('names', words.on, 'New resource names', 'Wood, Wheat and Ports, as in the 2025 edition, in place of Lumber, Grain and Harbours.')}</div>
     <div class="sec"><h2>Backup</h2><p class="fine">${{ indexeddb: 'Saved on this phone only (IndexedDB).', localstorage: 'Saved on this phone only (local storage).', memory: 'This browser blocks storage, so games vanish when you close the app.' }[db.kind]} Clearing browser data deletes it.</p>
       <div class="two"><button class="btn ghost" data-s="copy">Copy backup</button><button class="btn ghost" data-s="restore">Restore</button></div>${embedded ? '' : '<button class="btn ghost" data-s="file">Download backup file</button>'}</div>
     ${installSteps()}
-    <p class="mark">cat&amp;</p><p class="fine">Build ddcc0c54cd40. Unofficial helper for the board game Catan.</p>`, {
+    <p class="mark">cat&amp;</p><p class="fine">Build 32bb3e3e1008. Unofficial helper for the board game Catan.</p>`, {
     open: (id, c) => { const g = games.find((x) => x.id === id); ui.p = 0; ui.mode = 'look'; load(g); render(); if (passing()) resume(); else hideCover(); c.close(); },
     closed: () => { if (passing() && ui.holder == null && G.flow) resume(); },
-    help: () => intro(G.pass && G.players.length > 1, G.players.length > 1),
+    help: () => intro(G.pass && G.players.length > 1, G.players.length > 1, null, sim()),
     pass: (_, c) => { setPass(!G.pass); c.draw(); },
+    as: (v, c) => { G.sim = v === 'sim'; if (G.sim && !G.pass) setPass(true); ui.mode = 'look'; ui.pick = null; save(); render(); c.draw(); },
+    rules: (_, c) => rulesSheet(() => st.rules, (k) => act({ t: 'rules', k, v: !st.rules[k] }), G.players.length, () => { if (c.el.isConnected) c.draw(); }, true),
+    names: (_, c) => { setNames(!words.on); try { localStorage.setItem(NAMES, words.on ? '1' : '0'); } catch { /* this visit only */ } ({ st, log } = R.replay(G)); render(); c.draw(); },
     new: (_, c) => { c.close(); setTimeout(() => newGame(false), 400); },
     rename: (_, c) => app.dialog.prompt('Name for this game', 'Rename', (v) => { if (v.trim()) { G.name = v.trim().slice(0, 40); save(); render(); c.draw(); } }, null, G.name),
     del: (id, c) => { const g = games.find((x) => x.id === id); app.dialog.confirm(`${esc(g.name)} and its log will be gone for good.`, 'Delete game?', async () => {
@@ -743,14 +865,20 @@ const on = {
   step: (v) => { G.flow.step = v; cover(); save(); render(); },
   cardfirst: () => { if (!ui.peek) peek(); $('#cards')?.scrollIntoView({ block: 'start' }); },
   unpick: () => { ui.pick = null; render(); },
-  who: (v) => { ui.p = +v; ui.pick = null; cover(); if (ui.mode !== 'robber' && st.phase === 'play') ui.mode = 'look'; render(); },
+  who: (v) => { if (simSetup()) return; ui.p = +v; ui.pick = null; cover(); if (ui.mode !== 'robber' && st.phase === 'play') ui.mode = 'look'; render(); },
   tab: (v) => { ui.mode = 'look'; render(); app.tab.show(`#tab-${v}`); },
   adj: (r, b) => act({ t: 'adj', p: ui.p, d: { [r]: +b.dataset.n } }),
   roll: (v) => roll(+v),
-  random: () => roll(2 + Math.floor(Math.random() * 6) + Math.floor(Math.random() * 6)),
-  mode: (v) => (v === 'robber' ? askRobber(passing() ? active().id : null) : setMode(v)),
+  random: async () => {
+    if (ui.rolling) return;
+    const [a, b] = [0, 0].map(() => 1 + Math.floor(Math.random() * 6));
+    ui.rolling = true;
+    try { await fx.dice(a, b); } finally { ui.rolling = false; }
+    roll(a + b);
+  },
+  mode: (v) => (simSetup() ? app.tab.show('#tab-board') : v === 'robber' ? askRobber(passing() ? active().id : null) : setMode(v)),
   robber: () => askRobber(ui.p),
-  buydev: () => afford('dev', devSheet),
+  buydev: buyDev,
   playdev: (k) => playDev(k),
   filter: (v) => { ui.filter = v; render(); },
   start: () => {

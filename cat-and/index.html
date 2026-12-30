@@ -6,6 +6,10 @@
 <meta name="description" content="Catan companion: tracks cards, points and dice payouts.">
 <meta name="claude:search" content="cat&amp;, a phone companion for people playing the board game Catan. Set up the island, place settlements, cities and roads, then tap each dice total to see who collects which resources. Tracks hand, victory points, development cards, trades, dice statistics and a full log with undo. Sea-blue app with coloured resource cards and number tokens.">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<script>
+// iOS zooms in when a field gets focus. This stops it there only, so Android keeps pinch zoom.
+if (/iPhone|iPad|iPod/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1)) document.querySelector('meta[name=viewport]').content += ', maximum-scale=1';
+</script>
 <meta name="theme-color" content="#0b4f7a">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
@@ -63,6 +67,7 @@
     </div>
   </div>
 </div>
+<div id="win" role="dialog" aria-modal="true" aria-label="Winner" hidden></div>
 <div id="cover" role="dialog" aria-modal="true" aria-label="Pass the phone" hidden></div>
 <script src="./vendor/framework7-bundle.min.js"></script>
 <script type="module" src="./app.js"></script>

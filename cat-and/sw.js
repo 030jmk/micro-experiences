@@ -1,6 +1,6 @@
 const APP = 'cat-and';
-const CACHE = `${APP}:ddcc0c54cd40`;
-const PRECACHE = ["./","./app.js","./db.js","./icons/apple-touch-icon.png","./icons/icon-192.png","./icons/icon-512-maskable.png","./icons/icon-512.png","./index.html","./pwa-update.js","./rules.js","./style.css","./vendor/atkinson-400.woff2","./vendor/atkinson-700.woff2","./vendor/framework7-bundle.min.css","./vendor/framework7-bundle.min.js","./vendor/kreon.woff2"];
+const CACHE = `${APP}:32bb3e3e1008`;
+const PRECACHE = ["./","./app.js","./db.js","./fx.js","./icons/apple-touch-icon.png","./icons/icon-192.png","./icons/icon-512-maskable.png","./icons/icon-512.png","./index.html","./pwa-update.js","./rules.js","./style.css","./vendor/atkinson-400.woff2","./vendor/atkinson-700.woff2","./vendor/framework7-bundle.min.css","./vendor/framework7-bundle.min.js","./vendor/kreon.woff2"];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
